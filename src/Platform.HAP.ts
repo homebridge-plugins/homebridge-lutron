@@ -8,6 +8,7 @@ import type {
 import type TypedEmitter from 'typed-emitter'
 
 import type { ButtonPressLogLevel, LogLevelOption } from './Logger.js'
+import type { DeviceSelection } from './settings.js'
 
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
@@ -27,7 +28,7 @@ import { createFilteredLogger } from './Logger.js'
 import { OccupancySensor } from './OccupancySensor.js'
 import { PicoRemote } from './PicoRemote.js'
 import { SerenaTiltOnlyWoodBlinds } from './SerenaTiltOnlyWoodBlinds.js'
-import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
+import { normalizeDeviceSerial, PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 import { withTimeout } from './utils.js'
 
 interface PlatformEvents {
@@ -57,7 +58,8 @@ const DEVICE_WIRE_TIMEOUT_MS = 60_000
 const WIRING_CLAIM_TTL_MS = 3 * DEVICE_WIRE_TIMEOUT_MS
 
 // see config.schema.json
-export interface GlobalOptions {
+export interface GlobalOptions extends DeviceSelection {
+  invalidDeviceSelection?: boolean
   /**
    * Expose Pico remotes as single-press only in Matter by omitting `multiPressMax`.
    * This breaks the Matter spec, but gives a tidier tile in the Home app. Off by
@@ -90,6 +92,8 @@ export enum DeviceWireResultType {
   Success,
   Skipped,
   Error,
+  /** A deliberate configuration choice that also removes cached accessories. */
+  Excluded,
 }
 
 export type DeviceWireResult = WireSuccess | DeviceSkipped | WireError
@@ -100,7 +104,7 @@ export interface WireSuccess {
 }
 
 export interface DeviceSkipped {
-  kind: DeviceWireResultType.Skipped
+  kind: DeviceWireResultType.Skipped | DeviceWireResultType.Excluded
   reason: string
 }
 
@@ -226,6 +230,10 @@ export class LutronCasetaLeap
     process.on('warning', e => this.log.warn(`Got ${e.name} process warning: ${e.message}:\n${e.stack}`))
 
     this.secrets = this.secretsFromConfig(config)
+    if (this.options.invalidDeviceSelection) {
+      this.log.error('Invalid options.deviceSerials. Use an array of decimal Lutron serial numbers, then restart. Device discovery is paused.')
+      return
+    }
     if (this.secrets.size === 0) {
       // Bumped from warn to error: with no secrets the plugin can do
       // nothing, so this must bypass any user-configured 'errors-only'
@@ -295,6 +303,14 @@ export class LutronCasetaLeap
           .filter(value => value.length > 0)
       : []
 
+    const mode = config.options?.deviceExposureMode
+    const rawSerials = config.options?.deviceSerials
+    const serials = Array.isArray(rawSerials)
+      ? rawSerials.map(normalizeDeviceSerial)
+      : []
+    const invalidDeviceSelection = (mode === 'include' || mode === 'exclude')
+      && rawSerials !== undefined && (!Array.isArray(rawSerials) || serials.includes(''))
+
     return Object.assign(
       {
         filterPico: false,
@@ -312,7 +328,16 @@ export class LutronCasetaLeap
         buttonPressLogging: 'info',
       },
       config.options,
-      { excludedDeviceTypes },
+      {
+        excludedDeviceTypes,
+        invalidDeviceSelection,
+        deviceSerials: [
+          ...new Set(serials),
+        ],
+        deviceExposureMode: mode === 'include' || mode === 'exclude'
+          ? mode
+          : 'all',
+      },
     )
   }
 
@@ -766,23 +791,17 @@ export class LutronCasetaLeap
         }
         return Promise.reject(new Error(`Failed to wire device ${fullName}: ${result.reason}`))
       }
-      case DeviceWireResultType.Skipped: {
-        const isExplicitlyExcluded = result.reason.startsWith('Device type excluded by config: ')
-        // Mirror the Error-path fix from #207 (v3.0.4): never unregister a cached
-        // accessory on a refresh-time classification miss. Skipped fires for transient
-        // bridge responses missing AffectedZones (filterPico path) and for filter
-        // toggles, both of which can flip across runs. Leaving the accessory registered
-        // matches Home Assistant's lutron_caseta philosophy — bridge inventory, not
-        // refresh state, is the source of truth for removal. Users still delete
-        // intentionally-filtered devices via the cached-accessory cleanup documented
-        // in the README.
+      case DeviceWireResultType.Excluded: {
         if (is_from_cache) {
-          if (isExplicitlyExcluded) {
-            this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
-            this.accessories.delete(accessory.UUID)
-            this.log.info(`Unregistered cached accessory for excluded device type ${d.DeviceType}: ${fullName}`)
-            return Promise.resolve(`Removed cached accessory for excluded device type: ${fullName}`)
-          }
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+          this.accessories.delete(uuid)
+          this.log.info(`Removed cached accessory ${fullName}: ${result.reason}`)
+        }
+        return `Excluded accessory ${fullName}: ${result.reason}`
+      }
+      case DeviceWireResultType.Skipped: {
+        // A transient classification miss during a rescan must preserve the cache (#207).
+        if (is_from_cache) {
           this.log.warn(`Skipping cached device ${fullName}; leaving accessory registered: ${result.reason}`)
           return Promise.resolve(`Leaving cached accessory registered (skipped): ${fullName}`)
         }
@@ -835,9 +854,20 @@ export class LutronCasetaLeap
 
     if (this.isDeviceTypeExcluded(device.DeviceType)) {
       return Promise.resolve({
-        kind: DeviceWireResultType.Skipped,
+        kind: DeviceWireResultType.Excluded,
         reason: `Device type excluded by config: ${device.DeviceType}`,
       })
+    }
+
+    const { deviceExposureMode, deviceSerials } = this.options
+    if (deviceExposureMode !== 'all') {
+      const serial = normalizeDeviceSerial(device.SerialNumber)
+      const selected = deviceSerials.includes(serial)
+      if (deviceExposureMode === 'include'
+        ? !selected
+        : selected) {
+        return { kind: DeviceWireResultType.Excluded, reason: `Serial ${serial} excluded by ${deviceExposureMode} mode` }
+      }
     }
 
     switch (device.DeviceType) {

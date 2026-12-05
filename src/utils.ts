@@ -1,4 +1,4 @@
-import type { PlatformAccessory, PlatformConfig } from 'homebridge'
+import type { MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge'
 
 import type { LutronCasetaLeapPluginConfig } from './settings.js'
 
@@ -77,6 +77,10 @@ export function createPlatformProxy(HAPPlatform: any, MatterPlatform: any): any 
         // Fallback to HAP
         this.impl = new HAPPlatform(log, cfg, api)
       }
+    }
+
+    configureMatterAccessory(accessory: MatterAccessory): void {
+      this.impl.configureMatterAccessory?.(accessory)
     }
 
     configureAccessory(accessory: PlatformAccessory): void {
