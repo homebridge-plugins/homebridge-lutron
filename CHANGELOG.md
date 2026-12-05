@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): dependency updates
+- feat: select devices to expose by Lutron serial number
 
 ## v3.2.3 (2026-11-14)
 

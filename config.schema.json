@@ -42,6 +42,25 @@
               { "title": "Disabled", "enum": ["disabled"] }
             ]
           },
+          "deviceExposureMode": {
+            "type": "string",
+            "title": "Device exposure",
+            "description": "Applies to eligible devices across all paired bridges after restart. Removing an accessory can discard its automations and room assignment.",
+            "oneOf": [
+              { "title": "All eligible devices", "enum": ["all"] },
+              { "title": "Only selected devices", "enum": ["include"] },
+              { "title": "All except selected devices", "enum": ["exclude"] }
+            ],
+            "default": "all"
+          },
+          "deviceSerials": {
+            "type": "array",
+            "title": "Selected device serial numbers",
+            "description": "Decimal Lutron serials. An empty selection in include mode exposes no devices.",
+            "items": { "type": "string", "pattern": "^[0-9]+$" },
+            "uniqueItems": true,
+            "default": []
+          },
           "excludedDeviceTypes": {
             "type": "array",
             "title": "Exclude specific device types (HAP + Matter)",
@@ -206,6 +225,8 @@
             }
           ]
         },
+        "options.deviceExposureMode",
+        "options.deviceSerials",
         {
           "key": "options.excludedDeviceTypes",
           "type": "checkboxes",

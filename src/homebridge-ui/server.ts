@@ -1,6 +1,9 @@
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils'
-import { BridgeFinder, LeapClient, PairingClient } from 'lutron-leap'
+import { BridgeFinder, LEAP_PORT, LeapClient, PairingClient, SmartBridge } from 'lutron-leap'
 import forge from 'node-forge'
+
+import { normalizeDeviceSerial } from '../settings.js'
+import { withTimeout } from '../utils.js'
 
 interface Secrets {
   ca: string
@@ -19,6 +22,22 @@ interface AssociateParams {
   ipAddr: string
 }
 
+// getDeviceInfo can issue follow-up reads on QSX. Once a lookup expires,
+// those reads must not reopen the socket that the settings UI just closed.
+class InventoryClient extends LeapClient {
+  private finished = false
+  override connect() {
+    return this.finished
+      ? Promise.reject(new Error('Inventory closed'))
+      : super.connect()
+  }
+
+  override close() {
+    this.finished = true
+    super.close()
+  }
+}
+
 class PluginUiServer extends HomebridgePluginUiServer {
   private finder: BridgeFinder
 
@@ -30,6 +49,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
     })
 
     this.onRequest('/search', this.findBridges.bind(this))
+    this.onRequest('/inventory', this.getInventory.bind(this))
     this.onRequest('/connect', this.doConnect.bind(this))
     this.onRequest('/associate', this.doAssociate.bind(this))
 
@@ -40,21 +60,36 @@ class PluginUiServer extends HomebridgePluginUiServer {
     this.finder.beginSearching()
   }
 
-  async doConnect({ secrets, bridgeid, ipAddr }: ConnectParams): Promise<void> {
-    // console.log('Got request to connect', bridgeid, 'at', ipAddr, ' with secrets', JSON.stringify(secrets))
-    this.pushEvent('toast', { message: `Got request to connect ${bridgeid} at ${ipAddr} with secrets ${JSON.stringify(secrets)}` })
+  async getInventory({ secrets, bridgeid, ipAddr }: ConnectParams) {
+    const client = new InventoryClient(ipAddr, LEAP_PORT, secrets.ca, secrets.key, secrets.cert)
+    const bridge = new SmartBridge(bridgeid, client)
     try {
-      const client = new LeapClient(ipAddr, 8081, secrets.ca, secrets.key, secrets.cert)
-      await client.connect()
-      // console.log('client connected to', bridgeid, ipAddr)
-      this.pushEvent('toast', { message: `client connected to ${bridgeid}, ${ipAddr}` })
-    } catch (e: any) {
-      // console.log('failed to connect to', bridgeid, e)
-      this.pushEvent('toast', { message: `failed to connect to ${bridgeid}, ${e.message ?? e}` })
-      this.pushEvent('failed', { bridgeid, reason: (e as Error).message })
-      throw e
+      await withTimeout(client.connect(), 10_000, 'Bridge connection timed out')
+      const devices = await withTimeout(bridge.getDeviceInfo(), 30_000, 'Inventory timed out')
+      return devices.flatMap((device) => {
+        const serial = normalizeDeviceSerial(device.SerialNumber)
+        if (!serial || device.DeviceType === 'SmartBridge') {
+          return []
+        }
+        return [
+          { serial, name: device.FullyQualifiedName?.join(' ') || device.Name || device.DeviceType, type: device.DeviceType },
+        ]
+      })
+    } finally {
+      bridge.close()
     }
-    this.pushEvent('connected', bridgeid)
+  }
+
+  async doConnect({ secrets, ipAddr }: ConnectParams): Promise<void> {
+    let client: LeapClient | undefined
+    try {
+      client = new LeapClient(ipAddr, LEAP_PORT, secrets.ca, secrets.key, secrets.cert)
+      await withTimeout(client.connect(), 10_000, 'Bridge connection timed out')
+    } catch {
+      throw new Error('Could not connect to bridge')
+    } finally {
+      client?.close()
+    }
   }
 
   async doAssociate({ bridgeid, ipAddr }: AssociateParams): Promise<void> {
@@ -127,8 +162,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
       certResult = await new Promise<any>((resolve, reject) => {
         const t = setTimeout(() => reject(new Error('CSR response timed out')), 5000)
         client.once('message', (response) => {
-          // console.log('got cert request result', JSON.stringify(response))
-          this.pushEvent('toast', { message: `got cert request result ${JSON.stringify(response)}, ${t}` })
+          clearTimeout(t)
           resolve(response)
         })
 
@@ -136,7 +170,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
       })
 
       if (certResult.Header.StatusCode !== '200 OK') {
-        throw new Error(`bad CSR response: ${JSON.stringify(certResult)}`)
+        throw new Error(`bad CSR response: ${certResult.Header.StatusCode}`)
       }
     } catch (e: any) {
       // console.log('CSR failed', e)

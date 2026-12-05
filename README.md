@@ -35,6 +35,33 @@ Homebridge plugin to integrate Lutron Caséta devices into HomeKit
 - [Beta Version](https://github.com/homebridge-plugins/homebridge-lutron/wiki/Beta-Version)
 - [Node Version](https://github.com/homebridge-plugins/homebridge-lutron/wiki/Node-Version)
 
+### Choose which devices Homebridge exposes
+
+To expose one of several Picos, open the plugin settings, choose **Only selected devices**, then **Find devices**. Check the basement Pico by room, name and serial number. Leave **Exclude Pico remotes that are associated in the Lutron app** off if that Pico also controls a light directly. Save and restart Homebridge (or the plugin’s child bridge). The Pico keeps its native Lutron pairing.
+
+The selection applies across all paired bridges, in both HomeKit and Matter. The list shows the last discovery and retains saved serials even when a bridge is offline. Only supported devices that pass the device-type and Pico filters can be exposed.
+
+| Device exposure | `options.deviceExposureMode` | Empty selection |
+| --- | --- | --- |
+| All eligible devices (default) | `all` | Exposes all eligible devices, ignoring the list |
+| Only selected devices | `include` | Exposes none |
+| All except selected devices | `exclude` | Exposes all eligible devices |
+
+For manual configuration, put the decimal serials in the platform’s options. For example:
+
+```json
+{
+  "options": {
+    "deviceExposureMode": "include",
+    "deviceSerials": ["12345678"]
+  }
+}
+```
+
+If an active selection contains an invalid serial or is not an array, the plugin logs a configuration error and pauses discovery until you correct it and restart.
+
+On the next discovery after restart, the plugin unregisters previously exposed devices excluded by serial or type. Removing an accessory can discard its automations and room assignment, even if you later expose it again. Devices that remain exposed keep their existing accessory IDs.
+
 ### Supported Devices
 
 - Wall dimmers (including Diva smart dimmers)

@@ -43,6 +43,22 @@
                 </div>
 
         </form>
+        <fieldset class="text-left">
+            <legend>Device exposure</legend>
+            <label for="exposureMode">Expose through Homebridge</label>
+            <select id="exposureMode" class="form-control">
+                <option value="all">All eligible devices</option>
+                <option value="include">Only selected devices</option>
+                <option value="exclude">All except selected devices</option>
+            </select>
+            <div id="serialPicker" hidden>
+                <button type="button" class="btn btn-secondary my-2" id="loadInventory">Find devices</button>
+                <p id="inventoryStatus" role="status"></p>
+                <p id="selectionCount" aria-live="polite"></p>
+                <div id="serialChoices"></div>
+            </div>
+            <p class="mt-2">Save and restart Homebridge to apply. Removing an accessory can discard its automations and room assignment. Lutron pairings stay in place.</p>
+        </fieldset>
 
     </div>
     <div id="schemapop">
@@ -93,6 +109,70 @@
         }
     }
 
+    function setupDevicePicker(options, findDevices, save) {
+        const mode = document.getElementById('exposureMode');
+        const picker = document.getElementById('serialPicker');
+        const choices = document.getElementById('serialChoices');
+        const status = document.getElementById('inventoryStatus');
+        const button = document.getElementById('loadInventory');
+        const serials = Array.isArray(options.deviceSerials) ? options.deviceSerials : [];
+        const selected = new Set(serials.map(s => String(s).trim().replace(/^0+(?=\d)/, '')).filter(s => /^\d+$/.test(s)));
+        let discovered = new Map();
+
+        mode.value = ['include', 'exclude'].includes(options.deviceExposureMode) ? options.deviceExposureMode : 'all';
+        function updateCount() {
+            const action = mode.value === 'include' ? 'included' : 'excluded';
+            document.getElementById('selectionCount').textContent =
+                `${discovered.size} discovered · ${selected.size} selected. ` +
+                (selected.size === 0 && mode.value === 'include' ? 'No devices will be exposed.' : `Selected devices are ${action}. Other filters still apply.`);
+        }
+        function render() {
+            picker.hidden = mode.value === 'all';
+            choices.replaceChildren();
+            const serials = new Set([...discovered.keys(), ...selected]);
+            for (const serial of serials) {
+                const device = discovered.get(serial);
+                const label = document.createElement('label');
+                label.className = 'd-block';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = selected.has(serial);
+                checkbox.addEventListener('change', () => {
+                    if (checkbox.checked) selected.add(serial);
+                    else selected.delete(serial);
+                    options.deviceSerials = [...selected];
+                    updateCount();
+                    save();
+                });
+                label.append(checkbox, device ? ` ${device.name} (${device.type}) · ${serial}` : ` ${serial} (saved, undiscovered)`);
+                choices.append(label);
+            }
+            updateCount();
+        }
+        mode.addEventListener('change', () => {
+            options.deviceExposureMode = mode.value;
+            render();
+            save();
+        });
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            status.textContent = 'Reading paired bridges…';
+            try {
+                const { devices, unavailable } = await findDevices();
+                devices.sort((a, b) => a.name.localeCompare(b.name) || a.serial.localeCompare(b.serial));
+                discovered = new Map(devices.map(device => [device.serial, device]));
+                status.textContent = unavailable ? `Inventory unavailable for ${unavailable} paired bridge(s). Saved selections are retained.`
+                    : devices.length ? '' : 'No devices found. Check that a paired bridge is online and try again.';
+                render();
+            } catch {
+                status.textContent = 'Inventory unavailable. Saved selections are retained.';
+            } finally {
+                button.disabled = false;
+            }
+        });
+        render();
+    }
+
     function bootstrapConfig(pluginConfig) {
         if (pluginConfig.length === 0) {
             console.log("no configuration detected. bootstrapping.");
@@ -140,8 +220,6 @@
             return;
         }
 
-        console.log(pluginConfig[0]);
-        console.log(document.querySelector('#filterPicoChk'));
         populateExcludedDeviceTypeSelect();
         document.querySelector('#filterPicoChk').checked = pluginConfig[0].options.filterPico;
         document.querySelector('#clickSpeedLongSelect').value = pluginConfig[0].options.clickSpeedLong;
@@ -165,94 +243,84 @@
             homebridge.updatePluginConfig(pluginConfig);
         });
 
-        let secretMap = new Map();
-        secretMap = new Map(pluginConfig[0].secrets.map((o) => [o.bridgeid.toUpperCase(), o]));
-        let bridgeMap = new Map();
+        const secretMap = new Map(pluginConfig[0].secrets.map((o) => [o.bridgeid.toUpperCase(), o]));
+        const bridgeMap = new Map();
 
-        homebridge.showSpinner();
+        setupDevicePicker(pluginConfig[0].options, async () => {
+            const results = await Promise.allSettled(Array.from(secretMap, ([id, secrets]) => {
+                const bridge = bridgeMap.get(id);
+                if (!bridge) return Promise.reject(new Error('Bridge offline'));
+                return homebridge.request('/inventory', { bridgeid: id, ipAddr: bridge.ipAddr, secrets });
+            }));
+            return {
+                devices: results.flatMap(result => result.status === 'fulfilled' ? result.value : []),
+                unavailable: results.filter(result => result.status === 'rejected').length,
+            };
+        }, () => homebridge.updatePluginConfig(pluginConfig));
 
         try {
             const bridgeList = document.getElementById('bridges');
-            bridgeList.innerHTML = '';
 
             function handleDiscovered(bridgeInfo) {
                 bridgeInfo = bridgeInfo.data;
+                const id = bridgeInfo.bridgeid.toUpperCase();
                 console.log('found bridge', bridgeInfo);
-                const bridge = new Bridge(bridgeInfo.systype, bridgeInfo.bridgeid, bridgeInfo.ipAddr);
+                const previous = bridgeMap.get(id);
+                if (previous?.ipAddr === bridgeInfo.ipAddr) return;
+                previous?.dispose();
+                const bridge = new Bridge(bridgeInfo.systype, id, bridgeInfo.ipAddr);
+                document.getElementById('searching')?.remove();
                 bridgeList.append(bridge.getElem());
-                bridgeMap.set(bridgeInfo.bridgeid, bridge);
+                bridgeMap.set(id, bridge);
 
                 const s = secretMap.get(bridge.bridgeid);
                 if (s !== undefined) {
                     console.log('sending connect request for', bridge.bridgeid, bridge.ipAddr);
-                    doConnect(bridge, secretMap);
+                    doConnect(bridge);
                 } else {
                     console.log('unknown bridge', bridge.bridgeid, bridge.ipAddr);
                     bridge.toUnassociated(() => {
                         doAssociate(bridge);
                     });
                 }
-
-                homebridge.hideSpinner();
             }
 
             homebridge.addEventListener('discovered', handleDiscovered);
-            await homebridge.request('/search'); // begin searching for bridges
 
-            function handleConnected(event) {
-                console.log('success connected to bridge', event.data);
-                const b = bridgeMap.get(event.data);
-                if (b === undefined) {
-                    console.error('failed trying to get connected bridge', event.data, 'from map');
-                    console.dir(bridgeMap);
-                    throw new Error("could not find connected bridge " + event.data + " in map");
+            async function doConnect(bridge) {
+                const reset = () => deleteBridgeSecret(bridge.bridgeid, secretMap, pluginConfig);
+                bridge.toConnecting();
+                try {
+                    await homebridge.request('/connect', {
+                        secrets: secretMap.get(bridge.bridgeid), bridgeid: bridge.bridgeid, ipAddr: bridge.ipAddr,
+                    });
+                    if (bridge.getElem().isConnected) bridge.toAssociated(reset);
+                } catch {
+                    if (bridge.getElem().isConnected) {
+                        bridge.toFailed('Could not connect to bridge', reset, () => doConnect(bridge));
+                    }
                 }
-                b.toAssociated(() => {
-                    deleteBridgeSecret(event.data, secretMap);
-                });
             }
-
-            console.log('listening for connected');
-            homebridge.addEventListener('connected', handleConnected);
-
-            function handleFailed(event) {
-                console.log('failed connected to bridge', event.data);
-                const b = bridgeMap.get(event.data.bridgeid);
-                b.toFailed(
-                    event.data.reason,
-                    () => {
-                        deleteBridgeSecret(event.data, secretMap);
-                    },
-                    () => {
-                        doConnect(b, secretMap);
-                    },
-                );
-            }
-
-            console.log('listening for failed');
-            homebridge.addEventListener('failed', handleFailed);
 
             function handleAssociated(event) {
                 const { bridgeid, ipAddr, secrets } = event.data;
                 const b = bridgeMap.get(bridgeid);
+                if (b?.ipAddr !== ipAddr) return;
                 console.log('associated with bridge', bridgeid);
                 secretMap.set(bridgeid, secrets);
-                homebridge
-                    .getPluginConfig()
-                    .then(async (config) => {
-                        await updateConfigFromMap(config, secretMap);
-                    })
-                    .then(() => console.log('added secret'));
-                doConnect(b, secretMap);
+                updateConfigFromMap(pluginConfig, secretMap);
+                doConnect(b);
             }
 
             console.log('listening for associated');
             homebridge.addEventListener('associated', handleAssociated);
 
-            console.log('setup done');
+            await homebridge.request('/search');
         } catch (e) {
             console.log(e.error, e.message, e.stack);
             homebridge.toast.error(e.error, e.message);
+        } finally {
+            homebridge.hideSpinner();
         }
 
         console.log('exiting');
@@ -266,6 +334,7 @@
             })
             .then(() => console.log('associate request complete for', bridge.bridgeid, bridge.ipAddr))
             .catch((e) => {
+                if (!bridge.getElem().isConnected) return;
                 // TODO inspect this to return something more user-friendly
                 // if it's a quasi-leap w/ a 401 code, say something about "didn't press button
                 // in time"
@@ -277,28 +346,9 @@
             });
     }
 
-    function doConnect(bridge, secretMap) {
-        homebridge
-            .request('/connect', {
-                secrets: secretMap.get(bridge.bridgeid),
-                bridgeid: bridge.bridgeid,
-                ipAddr: bridge.ipAddr,
-            })
-            .then(() => console.log('connect request complete for', bridge.bridgeid, bridge.ipAddr));
-        bridge.toConnecting();
-    }
-
-    function deleteBridgeSecret(bridgeid, secretMap) {
+    function deleteBridgeSecret(bridgeid, secretMap, pluginConfig) {
         secretMap.delete(bridgeid);
-        homebridge
-            .getPluginConfig()
-            .then(async (config) => {
-                await updateConfigFromMap(config, secretMap);
-            })
-            .then(() => {
-                console.log('removed secret', bridgeid);
-                console.dir(secretMap);
-            });
+        return updateConfigFromMap(pluginConfig, secretMap);
     }
 
     class Bridge {
@@ -318,41 +368,25 @@
             this.elem = bridgeElem;
 
             this.pendTimeout = undefined;
-            this.connTimeout = undefined;
         }
 
         getElem() {
             return this.elem;
         }
 
-        // CONNECTING -> ASSOCIATED (external)
-        // CONNECTING -> FAILED (timeout)
-        // CONNECTING -> FAILED (external)
-        toConnecting(onTimeout) {
-            console.log('toConnecting', this.bridgeid);
-            this.elem.innerHTML = bridgeStates.CONNECTING(this.systype, this.bridgeid, this.ipAddr);
+        dispose() {
+            clearTimeout(this.pendTimeout);
+            this.elem.remove();
+        }
 
-            this.connTimeout = setTimeout(() => {
-                console.log('CONNECTING', this.bridgeid, 'timeout');
-                if (onTimeout !== undefined) {
-                    console.log('calling CONNECTING timeout helper', this.bridgeid);
-                    onTimeout();
-                }
-                this.toFailed('Connection timed out');
-            }, 5000);
+        toConnecting() {
+            this.elem.innerHTML = bridgeStates.CONNECTING(this.systype, this.bridgeid, this.ipAddr);
         }
 
         // ASSOCIATED -> UNASSOCIATED (internal)
         toAssociated(onResetClick) {
             console.log('toAssociated', this.bridgeid);
             this.elem.innerHTML = bridgeStates.ASSOCIATED(this.systype, this.bridgeid, this.ipAddr);
-
-            // clear the timeout set in CONNECTING state now that we're connected
-            if (this.connTimeout !== undefined) {
-                console.log('ASSOCIATED clearing CONNECTING timeout', this.bridgeid);
-                clearTimeout(this.connTimeout);
-                this.connTimeout = undefined;
-            }
 
             // clear the timeout set in PENDING since we have creds now
             if (this.pendTimeout !== undefined) {
@@ -361,7 +395,7 @@
                 this.pendTimeout = undefined;
             }
 
-            document.getElementById(this.bridgeid + 'reset').addEventListener(
+            this.elem.querySelector('[data-action="reset"]').addEventListener(
                 'click',
                 (() => {
                     console.log('reset from ASSOCIATED clicked', this.bridgeid);
@@ -378,10 +412,11 @@
 
         // UNASSOCIATED -> PENDING (internal)
         toUnassociated(onAssociateClick) {
+            clearTimeout(this.pendTimeout);
             console.log('toUnassociated', this.bridgeid, this.ipAddr);
             this.elem.innerHTML = bridgeStates.UNASSOCIATED(this.systype, this.bridgeid, this.ipAddr);
 
-            document.getElementById(this.bridgeid + 'assoc').addEventListener(
+            this.elem.querySelector('[data-action="assoc"]').addEventListener(
                 'click',
                 (() => {
                     console.log('associate from UNASSOCIATED clicked', this.bridgeid);
@@ -415,7 +450,7 @@
                 });
             }, 30000);
 
-            document.getElementById(this.bridgeid + 'cancel').addEventListener(
+            this.elem.querySelector('[data-action="cancel"]')?.addEventListener(
                 'click',
                 (() => {
                     console.log('cancel from PENDING clicked', this.bridgeid);
@@ -436,14 +471,7 @@
             this.elem.innerHTML = bridgeStates.FAILED(this.systype, this.bridgeid, this.ipAddr);
             homebridge.toast.error('Connection failed: ' + reason);
 
-            // clear the timeout set in CONNECTING state now that it's failed
-            if (this.connTimeout !== undefined) {
-                console.log('in FAILED clearing CONNECTING timeout', this.bridgeid);
-                clearTimeout(this.connTimeout);
-                this.connTimeout = undefined;
-            }
-
-            document.getElementById(this.bridgeid + 'retry').addEventListener(
+            this.elem.querySelector('[data-action="retry"]').addEventListener(
                 'click',
                 (() => {
                     console.log('retry from FAILED clicked', this.bridgeid);
@@ -451,11 +479,10 @@
                         console.log('calling retry FAILED helper', this.bridgeid);
                         onRetryClick();
                     }
-                    this.toConnecting();
                 }).bind(this),
             );
 
-            document.getElementById(this.bridgeid + 'reset').addEventListener(
+            this.elem.querySelector('[data-action="reset"]').addEventListener(
                 'click',
                 (() => {
                     console.log('reset from FAILED clicked', this.bridgeid);
@@ -497,7 +524,7 @@
         <h6 class="card-subtitle">${ipAddr}</h6>
         <div class="alert alert-success" role="alert">Connected!</div>
         <div class="card-footer text-muted">
-            <button type="button" class="btn btn-danger" id="${bridgeid}reset">Reset</button>
+            <button type="button" class="btn btn-danger" data-action="reset">Reset</button>
         </div>
     </div>`,
 
@@ -507,8 +534,8 @@
         <h6 class="card-subtitle">${ipAddr}</h6>
         <div class="alert alert-danger" role="alert">Connection failed!</div>
         <div class="card-footer text-muted">
-            <button type="button" class="btn btn-primary" id="${bridgeid}retry">Retry</button>
-            <button type="button" class="btn btn-danger" id="${bridgeid}reset">Reset</button>
+            <button type="button" class="btn btn-primary" data-action="retry">Retry</button>
+            <button type="button" class="btn btn-danger" data-action="reset">Reset</button>
         </div>
     </div>`,
 
@@ -516,7 +543,7 @@
             `<div class="card-body">
         <h4 class="card-title">${systype} ${bridgeid}</h4>
         <h6 class="card-subtitle">${ipAddr}</h6>
-        <button type="button" class="btn btn-primary" id="${bridgeid}assoc">Associate</button>
+        <button type="button" class="btn btn-primary" data-action="assoc">Associate</button>
     </div>`,
 
         PENDING: (systype, bridgeid, ipAddr) =>
@@ -527,7 +554,7 @@
         <!--
         <!-- TODO add the ability to cancel an association
         <div class="card-footer text-muted">
-            <button type="button" class="btn btn-dark" id="${bridgeid}cancel">Cancel</button>
+            <button type="button" class="btn btn-dark" data-action="cancel">Cancel</button>
         </div>
         -->
     </div>`,

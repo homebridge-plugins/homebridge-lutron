@@ -30,11 +30,11 @@ vi.mock('./WallDimmer.js', () => ({
   },
 }))
 
-const { LutronCasetaLeap } = await import('./Platform.HAP.js')
+const { DeviceWireResultType, LutronCasetaLeap } = await import('./Platform.HAP.js')
 
 process.setMaxListeners(0)
 
-function makePlatform() {
+function makePlatform(options = {}) {
   const log: any = {
     info: vi.fn(),
     warn: vi.fn(),
@@ -51,9 +51,9 @@ function makePlatform() {
     },
     platformAccessory: class {},
   }
-  const platform: any = new LutronCasetaLeap(log, { platform: 'LutronCasetaLeap', secrets: [] } as any, api)
+  const platform: any = new LutronCasetaLeap(log, { platform: 'LutronCasetaLeap', secrets: [], options } as any, api)
   platform.processAllDevices = vi.fn()
-  return { platform, log }
+  return { platform, log, api }
 }
 
 function makeDevice(DeviceType: string) {
@@ -75,6 +75,122 @@ describe('device type routing', () => {
     const result = await platform.wireAccessory({ context: {} } as any, {} as any, makeDevice('DivaSmartDimmer'))
 
     expect(result).toEqual({ kind: 0, name: 'Hall Diva' })
+  })
+
+  it.each([
+    [{}, true],
+    [
+      {
+        deviceSerials: ['99'],
+      },
+      true,
+    ],
+    [
+      {
+        deviceExposureMode: 'all',
+        deviceSerials: ['99'],
+      },
+      true,
+    ],
+    [
+      {
+        deviceExposureMode: 'include',
+        deviceSerials: [' 0012345 ', 12345],
+      },
+      true,
+    ],
+    [
+      {
+        deviceExposureMode: 'include',
+        deviceSerials: ['999'],
+      },
+      false,
+    ],
+    [
+      { deviceExposureMode: 'include', deviceSerials: [] },
+      false,
+    ],
+    [
+      { deviceExposureMode: 'exclude', deviceSerials: [] },
+      true,
+    ],
+    [
+      {
+        deviceExposureMode: 'exclude',
+        deviceSerials: [12345],
+      },
+      false,
+    ],
+    [
+      {
+        deviceExposureMode: 'exclude',
+        deviceSerials: ['999'],
+      },
+      true,
+    ],
+    [
+      {
+        deviceExposureMode: 'include',
+        deviceSerials: ['12345'],
+        excludedDeviceTypes: ['DivaSmartDimmer'],
+      },
+      false,
+    ],
+  ] as const)('applies serial selection alongside the type filter: %j', async (options, exposed) => {
+    const { platform } = makePlatform(options)
+    const device = makeDevice('DivaSmartDimmer')
+    const result = await platform.wireAccessory({ context: {} }, {}, device)
+    expect(result.kind).toBe(exposed ? DeviceWireResultType.Success : DeviceWireResultType.Excluded)
+  })
+
+  it('still applies filterPico to an included Pico with a native zone assignment', async () => {
+    const { platform, api } = makePlatform({
+      deviceExposureMode: 'include',
+      deviceSerials: ['12345'],
+      filterPico: true,
+    })
+    const service = {
+      setCharacteristic: vi.fn().mockReturnThis(),
+    }
+    api.hap.Service = { AccessoryInformation: {}, ServiceLabel: {} }
+    api.hap.Characteristic = {
+      ServiceLabelNamespace: { ARABIC_NUMERALS: 1 },
+    }
+    const bridge = {
+      getButtonGroupsFromDevice: async () => [
+        {
+          href: '/buttongroup/1',
+          AffectedZones: [
+            { href: '/zone/1' },
+          ],
+        },
+      ],
+      getButtonsFromGroup: async () => [],
+    }
+    const result = await platform.wireAccessory({
+      context: {},
+      getService: () => service,
+    }, bridge, makeDevice('Pico2Button'))
+    expect(result.kind).toBe(DeviceWireResultType.Skipped)
+    expect(result.reason).toMatch(/associated with a device outside HomeKit/i)
+  })
+
+  it('restores the original UUID even if the selection normalizes a padded serial', async () => {
+    const { platform, api } = makePlatform({
+      deviceExposureMode: 'include',
+      deviceSerials: ['12345'],
+    })
+    const device = {
+      ...makeDevice('DivaSmartDimmer'),
+      SerialNumber: '0012345',
+    }
+    const cached = { UUID: 'uuid-0012345', context: {}, services: [] }
+    platform.configureAccessory(cached)
+    api.registerPlatformAccessories = vi.fn()
+    await platform.processDevice({}, device)
+    expect(platform.accessories.get(cached.UUID)).toBe(cached)
+    expect(platform.wiredDevices.has(cached.UUID)).toBe(true)
+    expect(api.registerPlatformAccessories).not.toHaveBeenCalled()
   })
 
   it('still skips a device type it has never heard of', async () => {
