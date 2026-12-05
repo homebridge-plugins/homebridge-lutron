@@ -5,7 +5,7 @@ import type { DeviceDefinition, SmartBridge } from 'lutron-leap'
 
 import type { DeviceWireResult } from './Platform.HAP.js'
 
-import { DeviceWireResultType, isDeliberateSkip, LutronCasetaLeap } from './Platform.HAP.js'
+import { DeviceWireResultType, LutronCasetaLeap } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 
 interface MatterAccessoryFields {
@@ -122,11 +122,11 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
     const result: DeviceWireResult = this.wiredButNotRegistered.has(uuid)
       ? { kind: DeviceWireResultType.Success, name: fullName }
       : await this.wireAccessory(accessory, bridge, d)
-    if (result.kind === DeviceWireResultType.Skipped) {
+    if (result.kind === DeviceWireResultType.Skipped || result.kind === DeviceWireResultType.Excluded) {
       this.failedDevices.delete(uuid)
     }
 
-    if (result.kind === DeviceWireResultType.Skipped && isDeliberateSkip(result.reason)) {
+    if (result.kind === DeviceWireResultType.Excluded) {
       if (isFromCache) {
         // In Matter mode, accessories can exist in both HAP and Matter registries.
         // Remove from both so previously cached accessories are fully purged.

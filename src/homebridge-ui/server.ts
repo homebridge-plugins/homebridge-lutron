@@ -1,6 +1,9 @@
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils'
-import { BridgeFinder, LeapClient, PairingClient } from 'lutron-leap'
+import { BridgeFinder, LEAP_PORT, LeapClient, PairingClient, SmartBridge } from 'lutron-leap'
 import forge from 'node-forge'
+
+import { normalizeDeviceSerial } from '../settings.js'
+import { withTimeout } from '../utils.js'
 
 interface Secrets {
   ca: string
@@ -19,6 +22,22 @@ interface AssociateParams {
   ipAddr: string
 }
 
+// getDeviceInfo can issue follow-up reads on QSX. Once a lookup expires,
+// those reads must not reopen the socket that the settings UI just closed.
+class InventoryClient extends LeapClient {
+  private finished = false
+  override connect() {
+    return this.finished
+      ? Promise.reject(new Error('Inventory closed'))
+      : super.connect()
+  }
+
+  override close() {
+    this.finished = true
+    super.close()
+  }
+}
+
 class PluginUiServer extends HomebridgePluginUiServer {
   private finder: BridgeFinder
 
@@ -30,6 +49,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
     })
 
     this.onRequest('/search', this.findBridges.bind(this))
+    this.onRequest('/inventory', this.getInventory.bind(this))
     this.onRequest('/connect', this.doConnect.bind(this))
     this.onRequest('/associate', this.doAssociate.bind(this))
 
@@ -38,6 +58,26 @@ class PluginUiServer extends HomebridgePluginUiServer {
 
   async findBridges(): Promise<void> {
     this.finder.beginSearching()
+  }
+
+  async getInventory({ secrets, bridgeid, ipAddr }: ConnectParams) {
+    const client = new InventoryClient(ipAddr, LEAP_PORT, secrets.ca, secrets.key, secrets.cert)
+    const bridge = new SmartBridge(bridgeid, client)
+    try {
+      await withTimeout(client.connect(), 10_000, 'Bridge connection timed out')
+      const devices = await withTimeout(bridge.getDeviceInfo(), 30_000, 'Inventory timed out')
+      return devices.flatMap((device) => {
+        const serial = normalizeDeviceSerial(device.SerialNumber)
+        if (!serial || device.DeviceType === 'SmartBridge') {
+          return []
+        }
+        return [
+          { serial, name: device.FullyQualifiedName?.join(' ') || device.Name || device.DeviceType, type: device.DeviceType },
+        ]
+      })
+    } finally {
+      bridge.close()
+    }
   }
 
   async doConnect({ secrets, bridgeid, ipAddr }: ConnectParams): Promise<void> {

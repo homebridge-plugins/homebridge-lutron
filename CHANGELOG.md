@@ -6,6 +6,7 @@
 - docs: remove the dark corners around the app icon in the logo
 - fix(schema): show the logo above the settings form
 - chore(github): let Dependabot check for updates once a month, with small updates together
+- feat: select devices to expose by Lutron serial number (@danhon)
 
 ## v3.2.7 (2026-12-29)
 
