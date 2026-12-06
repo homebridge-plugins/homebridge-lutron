@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): dependency updates
+- fix: remove a cached pico remote once filterpico shows it is paired in the lutron app (#299)
 
 ## v3.2.3 (2026-11-14)
 

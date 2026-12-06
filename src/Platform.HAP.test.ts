@@ -374,6 +374,31 @@ describe('accessory identity across a repair', () => {
     expect(platform.accessories.get('uuid-12345')).toBe(cached)
   })
 
+  it('unregisters a cached pico that filterPico shows is associated in the lutron app (#299)', async () => {
+    const { platform, api } = await setupWithCachedPico()
+    api.unregisterPlatformAccessories = vi.fn()
+    platform.wireAccessory = vi.fn(async () => ({
+      kind: 1,
+      reason: 'Associated with a device outside HomeKit (/buttongroup/6 has 1 zone(s) wired)',
+    }))
+    const bridge = new SmartBridgeMock('abc123', {})
+
+    await expect(platform.processDevice(bridge, pico)).resolves.toMatch(/removed cached accessory/i)
+    expect(api.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
+    expect(platform.accessories.has('uuid-12345')).toBe(false)
+  })
+
+  it('keeps a cached pico on any other skip', async () => {
+    const { platform, api } = await setupWithCachedPico()
+    api.unregisterPlatformAccessories = vi.fn()
+    platform.wireAccessory = vi.fn(async () => ({ kind: 1, reason: 'bridge response missing AffectedZones' }))
+    const bridge = new SmartBridgeMock('abc123', {})
+
+    await expect(platform.processDevice(bridge, pico)).resolves.toMatch(/leaving cached accessory registered/i)
+    expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled()
+    expect(platform.accessories.has('uuid-12345')).toBe(true)
+  })
+
   it('skips already-wired devices on a repair rescan, so initialize never runs twice', async () => {
     const { platform, api } = await setupWithCachedPico()
     api.registerPlatformAccessories = vi.fn()
@@ -482,6 +507,19 @@ describe('matter platform cached-accessory preservation', () => {
 
     await platform.processDevice(bridge, pico)
     // Deliberate removals purge both registries.
+    expect(api.matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
+    expect(api.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
+  })
+
+  it('unregisters a cached pico that filterPico shows is associated in the lutron app (#299)', async () => {
+    const { platform, api } = makeMatterPlatform()
+    platform.wireAccessory = vi.fn(async () => ({
+      kind: 1,
+      reason: 'Associated with a device outside HomeKit (/button/12 preset /preset/34 has assignments)',
+    }))
+    const bridge = new SmartBridgeMock('abc123', {})
+
+    await expect(platform.processDevice(bridge, pico)).resolves.toMatch(/removed cached matter accessory/i)
     expect(api.matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
     expect(api.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
   })

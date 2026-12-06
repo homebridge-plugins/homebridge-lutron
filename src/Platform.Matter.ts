@@ -3,7 +3,7 @@
 import type { API, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
 import type { DeviceDefinition, SmartBridge } from 'lutron-leap'
 
-import { DeviceWireResultType, LutronCasetaLeap } from './Platform.HAP.js'
+import { DeviceWireResultType, isDeliberateSkip, LutronCasetaLeap } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 
 interface MatterAccessoryFields {
@@ -105,21 +105,18 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
 
     const result = await this.wireAccessory(accessory, bridge, d)
 
-    if (
-      result.kind === DeviceWireResultType.Skipped
-      && result.reason.startsWith('Device type excluded by config: ')
-    ) {
+    if (result.kind === DeviceWireResultType.Skipped && isDeliberateSkip(result.reason)) {
       if (isFromCache) {
         // In Matter mode, accessories can exist in both HAP and Matter registries.
         // Remove from both so previously cached accessories are fully purged.
         this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
         mApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
         this.accessories.delete(accessory.UUID)
-        this.log.info(`Unregistered cached Matter accessory for excluded device type ${d.DeviceType}: ${fullName}`)
-        return Promise.resolve(`Removed cached Matter accessory for excluded device type: ${fullName}`)
+        this.log.info(`Unregistered cached Matter accessory ${fullName}: ${result.reason}`)
+        return Promise.resolve(`Removed cached Matter accessory for excluded device: ${fullName}`)
       }
 
-      return Promise.resolve(`Skipped Matter registration for excluded device type: ${fullName}`)
+      return Promise.resolve(`Skipped Matter registration for excluded device: ${fullName}`)
     }
 
     accessory.displayName = matterDisplayName

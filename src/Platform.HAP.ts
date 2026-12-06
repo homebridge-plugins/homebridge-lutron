@@ -109,6 +109,17 @@ export interface WireError {
   reason: string
 }
 
+/**
+ * Whether a skip means the user chose to hide the device, rather than a bridge
+ * reply that may differ on the next scan. A cached accessory for one of these
+ * is removed. A Pico is only reported as associated once the bridge has shown
+ * its wiring or programming; a failed read keeps the Pico instead (#299).
+ */
+export function isDeliberateSkip(reason: string): boolean {
+  return reason.startsWith('Device type excluded by config: ')
+    || reason.startsWith('Associated with a device outside HomeKit (')
+}
+
 export class LutronCasetaLeap
   extends (EventEmitter as new () => TypedEmitter<PlatformEvents>)
   implements DynamicPlatformPlugin {
@@ -767,21 +778,19 @@ export class LutronCasetaLeap
         return Promise.reject(new Error(`Failed to wire device ${fullName}: ${result.reason}`))
       }
       case DeviceWireResultType.Skipped: {
-        const isExplicitlyExcluded = result.reason.startsWith('Device type excluded by config: ')
         // Mirror the Error-path fix from #207 (v3.0.4): never unregister a cached
-        // accessory on a refresh-time classification miss. Skipped fires for transient
-        // bridge responses missing AffectedZones (filterPico path) and for filter
-        // toggles, both of which can flip across runs. Leaving the accessory registered
-        // matches Home Assistant's lutron_caseta philosophy — bridge inventory, not
-        // refresh state, is the source of truth for removal. Users still delete
-        // intentionally-filtered devices via the cached-accessory cleanup documented
-        // in the README.
+        // accessory on a refresh-time classification miss, as those can flip
+        // across runs. Leaving the accessory registered matches Home Assistant's
+        // lutron_caseta philosophy — bridge inventory, not refresh state, is the
+        // source of truth for removal. Deliberate skips (an excluded device type,
+        // or a Pico the bridge shows is associated while filterPico is on) are
+        // the exception: the user asked for those to be hidden (#299).
         if (is_from_cache) {
-          if (isExplicitlyExcluded) {
+          if (isDeliberateSkip(result.reason)) {
             this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
             this.accessories.delete(accessory.UUID)
-            this.log.info(`Unregistered cached accessory for excluded device type ${d.DeviceType}: ${fullName}`)
-            return Promise.resolve(`Removed cached accessory for excluded device type: ${fullName}`)
+            this.log.info(`Unregistered cached accessory ${fullName}: ${result.reason}`)
+            return Promise.resolve(`Removed cached accessory for excluded device: ${fullName}`)
           }
           this.log.warn(`Skipping cached device ${fullName}; leaving accessory registered: ${result.reason}`)
           return Promise.resolve(`Leaving cached accessory registered (skipped): ${fullName}`)
