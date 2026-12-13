@@ -122,3 +122,4 @@ dist
 *.zip
 
 *.DS_Store
+.idea
