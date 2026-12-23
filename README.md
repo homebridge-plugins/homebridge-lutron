@@ -19,7 +19,7 @@ Homebridge plugin to integrate Lutron Caséta devices into HomeKit
 - This plugin allows you to view and control your [Lutron Caséta](https://www.casetawireless.com) devices within HomeKit. The plugin:
   - connects to a Lutron Smart Bridge (Caséta Smart Bridge 2 / Pro, or RA2 Select) over your local network using the LEAP protocol
   - pairs with the bridge from the plugin settings screen by a physical button press, so no cloud account is required
-  - can optionally expose devices over Matter as well as HomeKit
+  - uses Matter by default when Matter is on for the bridge (needs Homebridge `v2`), and HomeKit otherwise - turn off **Enable Matter** to always use HomeKit
 
 ### Prerequisites
 
