@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): dependency updates
+- docs: say that matter replaces homekit when it is on
 
 ## v3.2.4 (2026-12-13)
 
