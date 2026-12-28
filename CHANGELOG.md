@@ -7,6 +7,7 @@
 - fix: notice when a pico button could not be subscribed at startup, and set the pico up again
 - fix(matter): make dimmers, switches and blinds work again after homekit was used in between
 - fix(matter): keep homebridge running when a new device can not be added to matter
+- fix(matter): use homekit when matter is on for external accessories only
 
 ## v3.2.6 (2026-12-28)
 

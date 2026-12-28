@@ -69,7 +69,9 @@ export function createPlatformProxy(HAPPlatform: any, MatterPlatform: any): any 
     constructor(log: any, config: PlatformConfig, api: any) {
       const cfg = normalizeConfig(config)
       const enableMatter = cfg.enableMatter as boolean
-      const matterAvailable = !!(api?.isMatterAvailable?.() && api?.isMatterEnabled?.())
+      // Homebridge 2.5+ can have Matter on for external accessories only. It then
+      // drops bridged ones, as all of ours are, without an error.
+      const matterAvailable = !!(api?.isMatterAvailable?.() && api?.isMatterEnabled?.() && !api?.isMatterExternalsOnly?.())
 
       if (enableMatter && MatterPlatform && matterAvailable) {
         this.impl = new MatterPlatform(log, cfg, api)

@@ -140,6 +140,18 @@ describe('createPlatformProxy – platform selection', () => {
     expect(Matter).not.toHaveBeenCalled()
   })
 
+  it('uses HAP when Matter is on for external accessories only', () => {
+    const HAP = vi.fn()
+    const Matter = vi.fn()
+    const Proxy = createPlatformProxy(HAP, Matter)
+    void new Proxy({}, baseConfig, {
+      ...makeApi(true, true),
+      isMatterExternalsOnly: () => true,
+    })
+    expect(HAP).toHaveBeenCalledOnce()
+    expect(Matter).not.toHaveBeenCalled()
+  })
+
   it('uses Matter when Matter is available and all flags default to true', () => {
     const HAP = vi.fn()
     const Matter = vi.fn()
