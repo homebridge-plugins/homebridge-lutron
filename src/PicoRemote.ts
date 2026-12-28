@@ -10,6 +10,12 @@ import { ExceptionDetail } from 'lutron-leap'
 import { ButtonTracker } from './ButtonState.js'
 import { logButtonPress } from './Logger.js'
 import { DeviceWireResultType } from './Platform.HAP.js'
+import { withTimeout } from './utils.js'
+
+// Upper bound on subscribing to all buttons of one Pico. lutron-leap can lose a
+// request without ever settling it, and this has to end before the platform's
+// own limit on the setup of a device.
+const SUBSCRIBE_TIMEOUT_MS = 30_000
 
 // This maps DeviceType and ButtonNumber to human-readable labels and
 // ServiceLabelIndex values. n.b. the labels are not shown in Apple's Home app,
@@ -562,8 +568,6 @@ export class PicoRemote {
       // disconnect listener per button, which leaked listeners (one Pico with N
       // buttons added N listeners) — that's why platform.ts has setMaxListeners(400).
       this.buttons.push(button)
-      this.platform.log.debug(`subscribing to ${button.href} events`)
-      this.bridge.subscribeToButton(button, this.handleEvent.bind(this))
     }
 
     if (this.trackers.size === 0) {
@@ -571,6 +575,39 @@ export class PicoRemote {
         kind: DeviceWireResultType.Error,
         reason: `No mapped buttons found for ${this.accessory.context.device.DeviceType}`,
       }
+    }
+
+    // Subscribed through the client and not subscribeToButton(), for the reason
+    // given in the 'disconnected' handler below. A Pico with a button that could
+    // not be subscribed counts as failed, so the platform sets it up again.
+    let connectionLost = false
+    const onConnectionLost = () => {
+      connectionLost = true
+    }
+    this.bridge.on('disconnected', onConnectionLost)
+    try {
+      await withTimeout(
+        Promise.all(this.buttons.map((button) => {
+          this.platform.log.debug(`subscribing to ${button.href} events`)
+          return this.bridge.client.subscribe(`${button.href}/status/event`, this.handleEvent.bind(this))
+        })),
+        SUBSCRIBE_TIMEOUT_MS,
+        'timed out',
+      )
+      if (connectionLost) {
+        throw new Error('the connection was lost, and the subscriptions with it')
+      }
+    } catch (e) {
+      // Some buttons may be subscribed, and that can not be undone. Without
+      // trackers this instance ignores their events, so a press is not handled
+      // twice once the next try has made a new instance.
+      this.trackers.clear()
+      return {
+        kind: DeviceWireResultType.Error,
+        reason: `Failed to subscribe to the buttons of ${fullName}: ${e}`,
+      }
+    } finally {
+      this.bridge.removeListener('disconnected', onConnectionLost)
     }
 
     // LeapClient._empty() clears all taggedSubscriptions on socket close, so we
@@ -610,6 +647,11 @@ export class PicoRemote {
   handleEvent(response: Response): void {
     const evt = (response.Body! as OneButtonStatusEvent).ButtonStatus
     const buttonHref = evt.Button.href
+    const tracker = this.trackers.get(buttonHref)
+    if (!tracker) {
+      // Left over from a setup that failed; see initialize().
+      return
+    }
 
     const fullName = this.accessory.context.device.FullyQualifiedName.join(' ')
     // Raw Press/Release event from the bridge — fires twice per physical
@@ -625,7 +667,7 @@ export class PicoRemote {
     // Route to the button tracker, which interprets the raw Press/Release
     // events into single-press, double-press, or long-press gestures.
     // The tracker's callbacks emit both HAP events and Matter events.
-    this.trackers.get(buttonHref)!.update(evt.ButtonEvent.EventType)
+    tracker.update(evt.ButtonEvent.EventType)
   }
 
   handleUnsolicited(response: Response): void {

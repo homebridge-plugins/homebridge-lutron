@@ -4,6 +4,7 @@
 
 - fix: try again when the bridge returns no devices, as it does while starting up
 - fix: keep trying to set up devices that failed at startup, instead of leaving them dead
+- fix: notice when a pico button could not be subscribed at startup, and set the pico up again
 
 ## v3.2.6 (2026-12-28)
 

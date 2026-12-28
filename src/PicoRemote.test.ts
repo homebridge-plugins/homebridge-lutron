@@ -1,8 +1,12 @@
 import type { GlobalOptions } from './Platform.HAP.js'
 
-import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+
+import * as hap from '@homebridge/hap-nodejs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PicoRemote, presetIsProgrammed } from './PicoRemote.js'
+import { DeviceWireResultType } from './Platform.HAP.js'
 
 describe('presetIsProgrammed', () => {
   it('treats the empty Preset shell as not programmed', () => {
@@ -236,5 +240,139 @@ describe('picoRemote.getMatterClusters', () => {
     for (const part of partsFor(false)) {
       expect(part.clusters.switch.multiPressMax).toBe(2)
     }
+  })
+})
+
+describe('picoRemote button subscriptions', () => {
+  const on = { href: '/button/1', ButtonNumber: 0, Name: 'On' }
+  const off = { href: '/button/2', ButtonNumber: 2, Name: 'Off' }
+
+  function setup() {
+    const accessory: any = new hap.Accessory('Pico', hap.uuid.generate('pico'))
+    accessory.context = {
+      device: {
+        DeviceType: 'Pico2Button',
+        FullyQualifiedName: ['Hall', 'Pico'],
+        ModelNumber: 'PJ2',
+        SerialNumber: 1,
+      },
+    }
+    const platform: any = Object.assign(new EventEmitter(), {
+      api: { hap },
+      log: {
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+      },
+      logSetup: vi.fn(),
+    })
+    // Every callback the bridge would send events to, by url.
+    const subscriptions: Array<{ url: string, cb: (response: any) => void }> = []
+    const subscribe = vi.fn(async (url: string, cb: (response: any) => void) => {
+      subscriptions.push({ url, cb })
+    })
+    const bridge: any = Object.assign(new EventEmitter(), {
+      client: { subscribe },
+      // As in lutron-leap: the promise is dropped, so a failure is unhandled.
+      subscribeToButton: (button: any, cb: any) => void subscribe(`${button.href}/status/event`, cb),
+      getButtonGroupsFromDevice: async () => [
+        { href: '/buttongroup/1' },
+      ],
+      getButtonsFromGroup: async () => [on, off],
+    })
+    const options = {
+      filterPico: false,
+      excludedDeviceTypes: [],
+      clickSpeedLong: 'disabled',
+      clickSpeedDouble: 'disabled',
+      logSSLKeyDangerous: false,
+      logLevel: 'normal',
+      buttonPressLogging: 'info',
+    } as GlobalOptions
+    const makeRemote = () => new PicoRemote(platform, accessory, bridge, options)
+    const press = (href: string) => {
+      for (const { url, cb } of subscriptions) {
+        if (url === `${href}/status/event`) {
+          for (const EventType of ['Press', 'Release']) {
+            cb({
+              Body: {
+                ButtonStatus: {
+                  Button: { href },
+                  ButtonEvent: { EventType },
+                },
+              },
+            })
+          }
+        }
+      }
+    }
+    const presses = () => platform.log.info.mock.calls.filter(([line]: [string]) => line.includes('got action Press')).length
+    return {
+      platform,
+      bridge,
+      subscribe,
+      makeRemote,
+      press,
+      presses,
+    }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('succeeds and handles a press once', async () => {
+    const { platform, bridge, makeRemote, press, presses } = setup()
+
+    await expect(makeRemote().initialize()).resolves.toMatchObject({ kind: DeviceWireResultType.Success })
+    press(on.href)
+
+    expect(presses()).toBe(1)
+    expect(bridge.listenerCount('disconnected')).toBe(1)
+    expect(platform.listenerCount('unsolicited')).toBe(1)
+  })
+
+  it('reports a failed subscription, and handles a press once after the next try', async () => {
+    const { platform, bridge, subscribe, makeRemote, press, presses } = setup()
+    // The first button is subscribed, the second is not.
+    const subscribeAsUsual = subscribe.getMockImplementation()!
+    subscribe.mockImplementationOnce(subscribeAsUsual).mockRejectedValueOnce(new Error('socket closed'))
+
+    await expect(makeRemote().initialize()).resolves.toMatchObject({
+      kind: DeviceWireResultType.Error,
+      reason: expect.stringContaining('socket closed'),
+    })
+    expect(bridge.listenerCount('disconnected')).toBe(0)
+    expect(platform.listenerCount('unsolicited')).toBe(0)
+
+    await expect(makeRemote().initialize()).resolves.toMatchObject({ kind: DeviceWireResultType.Success })
+    press(on.href)
+    expect(presses()).toBe(1)
+    press(off.href)
+    expect(presses()).toBe(2)
+    expect(bridge.listenerCount('disconnected')).toBe(1)
+    expect(platform.listenerCount('unsolicited')).toBe(1)
+  })
+
+  it('reports a connection that was lost while it subscribed', async () => {
+    const { bridge, subscribe, makeRemote } = setup()
+    subscribe.mockImplementationOnce(async () => {
+      bridge.emit('disconnected')
+    })
+
+    await expect(makeRemote().initialize()).resolves.toMatchObject({ kind: DeviceWireResultType.Error })
+    expect(bridge.listenerCount('disconnected')).toBe(0)
+  })
+
+  it('reports a subscription that never gets an answer', async () => {
+    vi.useFakeTimers()
+    const { subscribe, makeRemote } = setup()
+    subscribe.mockImplementationOnce(() => new Promise(() => {}))
+
+    const result = makeRemote().initialize()
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    await expect(result).resolves.toMatchObject({ kind: DeviceWireResultType.Error })
   })
 })
