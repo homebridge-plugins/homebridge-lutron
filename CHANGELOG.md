@@ -1,3 +1,9 @@
+## v3.2.6 (Pending Release)
+
+### Changed
+
+- chore: add the homepage to package.json
+
 ## v3.2.5 (2026-12-27)
 
 ### Changed
