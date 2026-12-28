@@ -620,3 +620,256 @@ describe('in-flight wiring guard', () => {
     vi.useRealTimers()
   })
 })
+
+describe('retry of an unfinished device setup', () => {
+  const pico = {
+    SerialNumber: 12345,
+    DeviceType: 'Pico2Button',
+    FullyQualifiedName: ['Kitchen', 'Pico'],
+    ModelNumber: 'PJ2-2B',
+  } as any
+  const remote = {
+    SerialNumber: 678,
+    DeviceType: 'FourGroupRemote',
+    FullyQualifiedName: ['Hall', 'Remote'],
+    ModelNumber: 'CS-4GRP',
+  } as any
+  const MINUTE = 60_000
+
+  function setup(options: { matter?: boolean, cached?: boolean, devices?: any[] } = {}) {
+    vi.useFakeTimers()
+    const log = makeLog()
+    const api = makeApi()
+    api.registerPlatformAccessories = vi.fn()
+    api.unregisterPlatformAccessories = vi.fn()
+    api.matter = {
+      registerPlatformAccessories: vi.fn(),
+      unregisterPlatformAccessories: vi.fn(),
+      deviceTypes: {
+        BridgedNode: {},
+        GenericSwitch: {
+          with: () => ({}),
+          requirements: {
+            server: {
+              mandatory: { Switch: {} },
+            },
+          },
+        },
+      },
+    }
+    const Platform = options.matter ? LutronCasetaLeapMatterPlatform : LutronCasetaLeap
+    const platform: any = new Platform(log, {
+      platform: 'LutronCasetaLeap',
+      secrets: [SECRET],
+    } as any, api)
+    // Real wiring needs HAP services, so say per serial number how it ends.
+    const outcomes: Record<number, any> = {
+      12345: { kind: 2, reason: 'bridge did not answer' },
+      678: { kind: 1, reason: 'Device type FourGroupRemote not yet supported' },
+    }
+    platform.wireAccessory = vi.fn(async (accessory: any, _bridge: any, device: any) => {
+      accessory.context = { device }
+      return outcomes[device.SerialNumber]
+    })
+    if (options.cached) {
+      platform.configureAccessory({
+        UUID: 'uuid-12345',
+        displayName: 'Kitchen Pico',
+        context: { device: pico },
+        services: [],
+      })
+    }
+    const bridge = new SmartBridgeMock('abc123', {})
+    bridge.getDeviceInfoImpl = vi.fn(async () => options.devices ?? [pico])
+    const wiredSerials = () => platform.wireAccessory.mock.calls.map((call: any[]) => call[2].SerialNumber)
+    return {
+      platform,
+      log,
+      api,
+      bridge,
+      outcomes,
+      wiredSerials,
+    }
+  }
+
+  it.each([
+    [
+      'a cached device',
+      { cached: true },
+    ],
+    [
+      'a new device',
+      { cached: false },
+    ],
+    [
+      'a cached matter device',
+      { cached: true, matter: true },
+    ],
+    [
+      'a new matter device',
+      { cached: false, matter: true },
+    ],
+  ])('sets up %s on a later try, and then stops', async (_name, options) => {
+    const { platform, log, bridge, outcomes } = setup(options)
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(1)
+    expect(platform.wiredDevices.size).toBe(0)
+
+    outcomes[12345] = { kind: 0, name: 'Kitchen Pico' }
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(2)
+    expect(platform.wiredDevices.has('uuid-12345')).toBe(true)
+    expect(log.info).toHaveBeenCalledWith('Kitchen Pico is set up now')
+
+    await vi.advanceTimersByTimeAsync(180 * MINUTE)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('tries again after a setup that threw', async () => {
+    const { platform, bridge } = setup({ cached: true })
+    platform.wireAccessory.mockRejectedValueOnce(new Error('no area')).mockResolvedValueOnce({ kind: 0, name: 'Kitchen Pico' })
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+
+    expect(platform.wiredDevices.has('uuid-12345')).toBe(true)
+  })
+
+  it.each([
+    [
+      'fails',
+      async () => {
+        throw new Error('bridge down')
+      },
+      'error',
+    ],
+    [
+      'stays empty',
+      async () => [],
+      'warn',
+    ],
+  ])('tries again later when the device list %s on every attempt', async (_name, impl, level) => {
+    const { platform, log, bridge, outcomes } = setup({ cached: true })
+    outcomes[12345] = { kind: 0, name: 'Kitchen Pico' }
+    bridge.getDeviceInfoImpl = vi.fn(impl as any) as any
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(bridge.getDeviceInfoImpl).toHaveBeenCalledTimes(4)
+    expect(log[level]).toHaveBeenCalled()
+    const loudLines = () => log.info.mock.calls.length + log.warn.mock.calls.length + log.error.mock.calls.length
+    const before = loudLines()
+
+    // Every attempt of the second scan fails too, now without filling the log.
+    await vi.advanceTimersByTimeAsync(MINUTE + 65_000)
+    expect(bridge.getDeviceInfoImpl).toHaveBeenCalledTimes(8)
+    expect(loudLines()).toBe(before)
+
+    bridge.getDeviceInfoImpl = vi.fn(async () => [pico])
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(platform.wiredDevices.has('uuid-12345')).toBe(true)
+  })
+
+  it.each([
+    ['homekit', false],
+    ['matter', true],
+  ])('slows down and logs only once for a device that never works (%s)', async (_name, matter) => {
+    const { platform, log, bridge } = setup({ cached: true, matter })
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(log.warn.mock.calls.filter(([line]: [string]) => line.startsWith('Could not refresh'))).toHaveLength(1)
+    const loudLines = () => log.info.mock.calls.length + log.warn.mock.calls.length + log.error.mock.calls.length
+    const before = loudLines()
+
+    // 1, 5, 15 and 60 minutes, and every 60 minutes from then on.
+    for (const [index, minutes] of [1, 5, 15, 60, 60, 60].entries()) {
+      await vi.advanceTimersByTimeAsync(minutes * MINUTE - 1)
+      expect(platform.wireAccessory).toHaveBeenCalledTimes(index + 1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(platform.wireAccessory).toHaveBeenCalledTimes(index + 2)
+    }
+    expect(loudLines()).toBe(before)
+  })
+
+  it.each([
+    ['homekit', false],
+    ['matter', true],
+  ])('does not retry a device that was left out on purpose (%s)', async (_name, matter) => {
+    const { platform, bridge, wiredSerials } = setup({
+      matter,
+      devices: [remote],
+    })
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(wiredSerials()).toEqual([678])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves wired and left-out devices alone when it retries another one', async () => {
+    const other = {
+      ...pico,
+      SerialNumber: 9,
+      FullyQualifiedName: ['Hall', 'Pico'],
+    }
+    const { platform, bridge, outcomes, wiredSerials } = setup({
+      cached: true,
+      devices: [remote, pico, other],
+    })
+    outcomes[9] = { kind: 0, name: 'Hall Pico' }
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+
+    expect(wiredSerials()).toEqual([678, 12345, 9, 12345])
+  })
+
+  it('does not start a retry while the bridge connection is being replaced', async () => {
+    const { platform, bridge } = setup({ cached: true })
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+
+    bridge.bridgeReconfigInProgress = true
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(1)
+
+    bridge.bridgeReconfigInProgress = false
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps one planned retry when another scan runs first', async () => {
+    const { platform, bridge } = setup({ cached: true })
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops retrying on shutdown', async () => {
+    const { platform, api, bridge } = setup({ cached: true })
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+
+    const shutdown = api.on.mock.calls.find(([event]: [string]) => event === 'shutdown')![1]
+    shutdown()
+    expect(vi.getTimerCount()).toBe(0)
+
+    // A scan that was still running must not plan a new one.
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

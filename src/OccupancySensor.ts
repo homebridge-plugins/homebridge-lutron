@@ -1,4 +1,4 @@
-import type { CharacteristicGetCallback, PlatformAccessory, Service } from 'homebridge'
+import type { PlatformAccessory, Service } from 'homebridge'
 import type { OccupancyStatus, OneAreaDefinition, SmartBridge } from 'lutron-leap'
 
 import type { DeviceWireResult, LutronCasetaLeap } from './Platform.HAP.js'
@@ -58,30 +58,18 @@ export class OccupancySensor {
       this.platform.api.hap.Characteristic.OccupancyDetected,
       this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED,
     )
-    this.service.getCharacteristic(this.platform.api.hap.Characteristic.OccupancyDetected).on(
-      this.platform.api.hap.CharacteristicEventTypes.GET,
-      (cb: CharacteristicGetCallback) => {
-        if (this.state === 'Occupied') {
-          cb(null, this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_DETECTED)
-        } else {
-          cb(null, this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED)
-        }
-      },
+    // onGet() and not on('get'): a retried setup builds a second sensor on the
+    // same accessory, and onGet() replaces the handler instead of adding one.
+    this.service.getCharacteristic(this.platform.api.hap.Characteristic.OccupancyDetected).onGet(() =>
+      this.state === 'Occupied'
+        ? this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_DETECTED
+        : this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED,
     )
 
     // If the status is 'Unknown', the sensor is not active. If 'Occupied'
     // or 'Unoccupied', active.
     this.service.setCharacteristic(this.platform.api.hap.Characteristic.StatusActive, false)
-    this.service.getCharacteristic(this.platform.api.hap.Characteristic.StatusActive).on(
-      this.platform.api.hap.CharacteristicEventTypes.GET,
-      (cb: CharacteristicGetCallback) => {
-        if (this.state === 'Unknown') {
-          cb(null, false)
-        } else {
-          cb(null, true)
-        }
-      },
-    )
+    this.service.getCharacteristic(this.platform.api.hap.Characteristic.StatusActive).onGet(() => this.state !== 'Unknown')
   }
 
   private update(update: OccupancyStatus) {

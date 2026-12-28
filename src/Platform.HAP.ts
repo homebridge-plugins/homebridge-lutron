@@ -55,6 +55,15 @@ const DEVICE_WIRE_TIMEOUT_MS = 60_000
 // inside this bound (the library caps each armed request at 5s, and a device
 // wires with at most a couple dozen requests).
 const WIRING_CLAIM_TTL_MS = 3 * DEVICE_WIRE_TIMEOUT_MS
+// Waits before scanning a bridge again when a scan left devices without a
+// working setup. The last one repeats, so a device that can never work costs
+// one quiet scan an hour.
+const SETUP_RETRY_DELAYS_MS = [
+  60_000,
+  5 * 60_000,
+  15 * 60_000,
+  60 * 60_000,
+]
 
 // see config.schema.json
 export interface GlobalOptions {
@@ -167,6 +176,15 @@ export class LutronCasetaLeap
   // processAllDevices() checks this after each scan and runs a follow-up pass
   // so that devices that failed during an interrupted scan are retried.
   private pendingScanBridges: Set<string> = new Set()
+  // Accessory UUIDs of devices whose last setup attempt failed. They are tried
+  // again by scheduleSetupRetry(), and log at debug until they work.
+  protected failedDevices: Set<string> = new Set()
+  // Accessory UUIDs of devices that were left out on purpose (excluded,
+  // filtered or unsupported), so a retry does not go through them again.
+  private skippedDevices: Set<string> = new Set()
+  // Bridges with an unfinished setup, and the timer of their next retry.
+  private setupRetries: Map<string, { attempts: number, timer?: ReturnType<typeof setTimeout> }> = new Map()
+  private shuttingDown = false
   // Pre-bound reference to handleUnsolicitedMessage so we can pass the same
   // function instance to both bridge.on() and bridge.removeListener(), which
   // prevents duplicate 'unsolicited' listeners from accumulating when
@@ -275,6 +293,10 @@ export class LutronCasetaLeap
       // listening to any more.
       for (const watchdog of this.watchdogs.values()) {
         watchdog.stop()
+      }
+      this.shuttingDown = true
+      for (const retry of this.setupRetries.values()) {
+        clearTimeout(retry.timer)
       }
     })
 
@@ -639,13 +661,20 @@ export class LutronCasetaLeap
   // config-entry harness; Homebridge has no equivalent, so we loop in-plugin.
   // ~65s total budget is comparable to HA's ~59s single-attempt window
   // (CONNECT_TIMEOUT 9s + CONFIGURE_TIMEOUT 50s).
-  private async getDeviceInfoWithRetry(bridge: SmartBridge): Promise<DeviceDefinition[]> {
+  // `quiet` is for scans of a bridge whose earlier failure was already logged.
+  private async getDeviceInfoWithRetry(bridge: SmartBridge, quiet = false): Promise<DeviceDefinition[]> {
+    const info = quiet
+      ? this.log.debug.bind(this.log)
+      : this.log.info.bind(this.log)
+    const warn = quiet
+      ? this.log.debug.bind(this.log)
+      : this.log.warn.bind(this.log)
     const delaysMs = [5_000, 15_000, 45_000] // 4 attempts total: immediate, +5s, +15s, +45s
     let lastError: unknown
     for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
       if (attempt > 0) {
         const delay = delaysMs[attempt - 1]
-        this.log.info(`Retrying device inventory fetch in ${delay / 1000}s (attempt ${attempt + 1}/${delaysMs.length + 1})`)
+        info(`Retrying device inventory fetch in ${delay / 1000}s (attempt ${attempt + 1}/${delaysMs.length + 1})`)
         await new Promise(resolve => setTimeout(resolve, delay))
       }
       try {
@@ -665,17 +694,70 @@ export class LutronCasetaLeap
         this.log.debug(`Bridge ${bridge.bridgeID} returned no devices (attempt ${attempt + 1}/${delaysMs.length + 1})`)
       } catch (error) {
         lastError = error
-        this.log.warn(`Device inventory fetch failed (attempt ${attempt + 1}/${delaysMs.length + 1}):`, error)
+        warn(`Device inventory fetch failed (attempt ${attempt + 1}/${delaysMs.length + 1}):`, error)
       }
     }
     if (lastError === undefined) {
-      this.log.warn(`Bridge ${bridge.bridgeID} returned no devices. It may still be starting up, or no devices are paired with it in the Lutron app.`)
+      warn(`Bridge ${bridge.bridgeID} returned no devices. It may still be starting up, or no devices are paired with it in the Lutron app.`)
       return []
     }
     throw lastError
   }
 
-  private processAllDevices(bridge: SmartBridge) {
+  /**
+   * Log a step of one device's setup. A device that failed before is being
+   * retried and its problem is already in the log, so repeats go to debug.
+   */
+  public logSetup(level: 'info' | 'warn' | 'error', uuid: string, message: string, ...parameters: unknown[]): void {
+    this.log[this.failedDevices.has(uuid)
+      ? 'debug'
+      : level](message, ...parameters)
+  }
+
+  /**
+   * Mark a device as wired so later scans (from re-announcements, deviceheard
+   * events or retries) skip it.
+   */
+  protected markWired(uuid: string, fullName: string): void {
+    this.wiredDevices.add(uuid)
+    if (this.failedDevices.delete(uuid)) {
+      this.log.info(`${fullName} is set up now`)
+    }
+  }
+
+  // Scan the bridge again later, because the last scan could not get the device
+  // list or left a device without a working setup. Without this, such a device
+  // stays dead until the bridge happens to re-announce itself.
+  private scheduleSetupRetry(bridge: SmartBridge): void {
+    if (this.shuttingDown) {
+      return
+    }
+    const known = this.setupRetries.get(bridge.bridgeID)
+    const retry = known ?? { attempts: 0 }
+    const delay = SETUP_RETRY_DELAYS_MS[Math.min(retry.attempts, SETUP_RETRY_DELAYS_MS.length - 1)]
+    const log = known
+      ? this.log.debug.bind(this.log)
+      : this.log.info.bind(this.log)
+    log(`Device setup for bridge ${bridge.bridgeID} is not complete; trying again in ${delay / 60_000} minute(s)`)
+    retry.attempts++
+    clearTimeout(retry.timer)
+    retry.timer = setTimeout(() => {
+      if (this.activeScanBridges.has(bridge.bridgeID)) {
+        // That scan plans the next retry itself if one is still needed.
+        return
+      }
+      if (bridge.bridgeReconfigInProgress) {
+        this.scheduleSetupRetry(bridge)
+        return
+      }
+      this.processAllDevices(bridge, true)
+    }, delay)
+    // Never hold the process open just to retry.
+    retry.timer.unref?.()
+    this.setupRetries.set(bridge.bridgeID, retry)
+  }
+
+  private processAllDevices(bridge: SmartBridge, isRetry = false) {
     // Prevent overlapping scans for the same bridge. If a scan is already
     // running when this is called (e.g. a second mDNS re-announce fires
     // while the first processAllDevices() pass is still in flight), record a
@@ -690,13 +772,23 @@ export class LutronCasetaLeap
     this.activeScanBridges.add(bridge.bridgeID)
     this.pendingScanBridges.delete(bridge.bridgeID)
 
+    // This scan replaces any planned retry. One that something else asked for
+    // means the bridge just came back, so start again from the short waits.
+    const setupRetry = this.setupRetries.get(bridge.bridgeID)
+    clearTimeout(setupRetry?.timer)
+    if (setupRetry && !isRetry) {
+      setupRetry.attempts = 0
+    }
+    const quiet = setupRetry !== undefined
+    let isComplete = false
+
     // Use remove+add so that repeated calls always result in exactly one
     // 'unsolicited' listener on the bridge, even after reconfiguration or
     // deviceheard-triggered rescans.
     bridge.removeListener('unsolicited', this.boundHandleUnsolicited)
     bridge.on('unsolicited', this.boundHandleUnsolicited)
 
-    this.getDeviceInfoWithRetry(bridge).then(async (devices: DeviceDefinition[]) => {
+    this.getDeviceInfoWithRetry(bridge, quiet).then(async (devices: DeviceDefinition[]) => {
       // Filter out devices that already completed initialize() successfully.
       // Wired devices have their own 'disconnected' handler that calls
       // bridge.subscribeToButton() / sensor.subscribe() after reconnect, so
@@ -707,7 +799,7 @@ export class LutronCasetaLeap
       const now = Date.now()
       const unwiredDevices = devices.filter((d) => {
         const uuid = this.api.hap.uuid.generate(d.SerialNumber.toString())
-        if (this.wiredDevices.has(uuid)) {
+        if (this.wiredDevices.has(uuid) || (isRetry && this.skippedDevices.has(uuid))) {
           return false
         }
         // wiringDevices covers the gap the wire timeout opens: the timeout
@@ -723,6 +815,7 @@ export class LutronCasetaLeap
         unwiredDevices.map((device: DeviceDefinition) => {
           const uuid = this.api.hap.uuid.generate(device.SerialNumber.toString())
           this.wiringDevices.set(uuid, now)
+          this.skippedDevices.delete(uuid)
           const wiring = this.processDevice(bridge, device)
           // Release on the UNDERLYING promise, not the timeout wrapper, so
           // the device stays claimed for as long as the wiring is genuinely
@@ -735,7 +828,8 @@ export class LutronCasetaLeap
           )
         }),
       )
-      for (const result of results) {
+      for (const [index, result] of results.entries()) {
+        const uuid = this.api.hap.uuid.generate(unwiredDevices[index].SerialNumber.toString())
         switch (result.status) {
           case 'fulfilled': {
             // Fires per device per scan (e.g., 11 lines on every refresh
@@ -744,18 +838,28 @@ export class LutronCasetaLeap
             // line is just confirmation that wiring didn't throw, which
             // is the normal outcome. info → debug.
             this.log.debug(`Device setup finished: ${result.value}`)
+            if (!this.wiredDevices.has(uuid) && !this.failedDevices.has(uuid)) {
+              this.skippedDevices.add(uuid)
+            }
             break
           }
           case 'rejected': {
-            this.log.error(`Failed to process device: ${result.reason}`)
+            this.logSetup('error', uuid, `Failed to process device: ${result.reason}`)
+            this.failedDevices.add(uuid)
             break
           }
         }
       }
+      // A device whose slow wiring is still running counts as open too: it may
+      // yet fail, or never finish.
+      isComplete = devices.length > 0 && devices.every((d) => {
+        const uuid = this.api.hap.uuid.generate(d.SerialNumber.toString())
+        return this.wiredDevices.has(uuid) || !(this.failedDevices.has(uuid) || this.wiringDevices.has(uuid))
+      })
     }).catch((error) => {
-      // Log at error (not warn) so users see when the plugin has given up — they
-      // may need to restart Homebridge if the bridge does not recover on its own.
-      this.log.error('Failed to fetch device inventory after retries; skipping this scan. Restart Homebridge if the bridge does not recover on its own:', error)
+      // Log at error (not warn) the first time, so users see that their devices
+      // do not work yet.
+      this.log[quiet ? 'debug' : 'error']('Failed to fetch device inventory after retries; will try again later:', error)
     }).finally(() => {
       this.activeScanBridges.delete(bridge.bridgeID)
       // If a re-scan was requested while this one was running, start it now
@@ -764,6 +868,10 @@ export class LutronCasetaLeap
         this.pendingScanBridges.delete(bridge.bridgeID)
         this.log.debug('Bridge', bridge.bridgeID, 'running queued follow-up device scan')
         this.processAllDevices(bridge)
+      } else if (isComplete) {
+        this.setupRetries.delete(bridge.bridgeID)
+      } else {
+        this.scheduleSetupRetry(bridge)
       }
     })
   }
@@ -787,12 +895,14 @@ export class LutronCasetaLeap
     switch (result.kind) {
       case DeviceWireResultType.Error: {
         if (is_from_cache) {
-          this.log.warn(`Could not refresh device data for cached device ${fullName}; leaving accessory registered: ${result.reason}`)
+          this.logSetup('warn', uuid, `Could not refresh device data for cached device ${fullName}; leaving accessory registered: ${result.reason}`)
+          this.failedDevices.add(uuid)
           return Promise.resolve(`Leaving cached accessory registered (refresh failed): ${fullName}`)
         }
         return Promise.reject(new Error(`Failed to wire device ${fullName}: ${result.reason}`))
       }
       case DeviceWireResultType.Skipped: {
+        this.failedDevices.delete(uuid)
         // Mirror the Error-path fix from #207 (v3.0.4): never unregister a cached
         // accessory on a refresh-time classification miss, as those can flip
         // across runs. Leaving the accessory registered matches Home Assistant's
@@ -818,7 +928,7 @@ export class LutronCasetaLeap
         // Already-wired devices re-subscribe via their own 'disconnected' handler
         // after reconfigureBridge() emits 'disconnected', so they don't need
         // initialize() to run again.
-        this.wiredDevices.add(uuid)
+        this.markWired(uuid, fullName)
         if (!is_from_cache) {
           this.accessories.set(accessory.UUID, accessory)
           this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
@@ -913,7 +1023,7 @@ export class LutronCasetaLeap
       case 'Pico4ButtonScene':
       case 'Pico4ButtonZone':
       case 'PaddleSwitchPico': {
-        this.log.info(`Found a ${device.DeviceType} remote ${fullName}`)
+        this.logSetup('info', accessory.UUID, `Found a ${device.DeviceType} remote ${fullName}`)
 
         // SIDE EFFECT: this constructor mutates the accessory object.
         //
@@ -928,7 +1038,7 @@ export class LutronCasetaLeap
 
       // occupancy sensors
       case 'RPSOccupancySensor': {
-        this.log.info(`Found a ${device.DeviceType} occupancy sensor ${fullName}`)
+        this.logSetup('info', accessory.UUID, `Found a ${device.DeviceType} occupancy sensor ${fullName}`)
 
         const sensor = new OccupancySensor(this, accessory, bridge)
         return sensor.initialize()

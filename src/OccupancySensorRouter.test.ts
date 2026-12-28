@@ -3,7 +3,7 @@ import type { MultipleOccupancyGroupStatus, SmartBridge } from 'lutron-leap'
 import { log } from 'node:console'
 
 import { Response } from 'lutron-leap'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { OccupancySensorRouter } from './OccupancySensorRouter.js'
 
@@ -155,5 +155,47 @@ describe('router sets initial state', () => {
     // after update
     subCB(updatedStatus)
     expect(state).toEqual('Occupied')
+  })
+})
+
+describe('a failed subscription', () => {
+  function makeBridge(bridgeID: string) {
+    const listeners: Array<() => void> = []
+    return {
+      bridgeID,
+      listeners,
+      subscribeToOccupancy: vi.fn(async () => ({ OccupancyGroupStatuses: [] })),
+      on: (_event: string, cb: () => void) => listeners.push(cb),
+      removeListener: (_event: string, cb: () => void) => listeners.splice(listeners.indexOf(cb), 1),
+    }
+  }
+
+  it('leaves no second reconnect listener behind once a later try works', async () => {
+    const router = OccupancySensorRouter.getInstance()
+    const bridge = makeBridge('retrybridge')
+    bridge.subscribeToOccupancy.mockRejectedValueOnce(new Error('timed out'))
+    const register = () => router.register(bridge as unknown as SmartBridge, { href: '/occupancygroup/1' }, () => {})
+
+    await expect(register()).rejects.toThrow('timed out')
+    await register()
+
+    expect(bridge.listeners).toHaveLength(1)
+  })
+
+  it('counts as subscribed when a reconnect got there first', async () => {
+    const router = OccupancySensorRouter.getInstance()
+    const bridge = makeBridge('reconnectbridge')
+    let rejectFirst: (e: Error) => void = () => {}
+    bridge.subscribeToOccupancy.mockImplementationOnce(() => new Promise((_, reject) => {
+      rejectFirst = reject
+    }))
+
+    const registered = router.register(bridge as unknown as SmartBridge, { href: '/occupancygroup/1' }, () => {})
+    bridge.listeners[0]()
+    await registered
+    rejectFirst(new Error('timed out'))
+    await Promise.resolve()
+
+    expect(bridge.listeners).toHaveLength(1)
   })
 })

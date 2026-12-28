@@ -287,7 +287,7 @@ export class PicoRemote {
     try {
       bgs = await this.bridge.getButtonGroupsFromDevice(this.accessory.context.device)
     } catch (e) {
-      this.platform.log.error('Failed to get button group(s) belonging to', fullName, e)
+      this.platform.logSetup('error', this.accessory.UUID, 'Failed to get button group(s) belonging to', fullName, e)
       return {
         kind: DeviceWireResultType.Error,
         reason: `Failed to get button group(s) belonging to ${fullName}: ${e}`,
@@ -315,7 +315,7 @@ export class PicoRemote {
       try {
         buttons = buttons.concat(await this.bridge.getButtonsFromGroup(bg))
       } catch (e) {
-        this.platform.log.error('Failed to get buttons from button group', bg.href)
+        this.platform.logSetup('error', this.accessory.UUID, 'Failed to get buttons from button group', bg.href)
         return {
           kind: DeviceWireResultType.Error,
           reason: `Failed to get buttons from button group ${bg.href}: ${e}`,
@@ -361,7 +361,7 @@ export class PicoRemote {
           const resp = await this.bridge.getHref({ href: pmHref } as any) as any
           pm = resp?.ProgrammingModel ?? resp
         } catch (e) {
-          this.platform.log.warn(`Failed to read programming model ${pmHref} for ${fullName}; treating ${button.href} as unprogrammed:`, e)
+          this.platform.logSetup('warn', this.accessory.UUID, `Failed to read programming model ${pmHref} for ${fullName}; treating ${button.href} as unprogrammed:`, e)
           continue
         }
         const presetHref = pm?.Preset?.href
@@ -373,7 +373,7 @@ export class PicoRemote {
           const resp = await this.bridge.getHref({ href: presetHref } as any) as any
           preset = resp?.Preset ?? resp
         } catch (e) {
-          this.platform.log.warn(`Failed to read preset ${presetHref} for ${fullName}; treating ${button.href} as unprogrammed:`, e)
+          this.platform.logSetup('warn', this.accessory.UUID, `Failed to read preset ${presetHref} for ${fullName}; treating ${button.href} as unprogrammed:`, e)
           continue
         }
         if (presetIsProgrammed(preset)) {
@@ -396,7 +396,9 @@ export class PicoRemote {
     for (const button of buttons) {
       const alias = this.resolveAlias(dentry, button)
       if (alias === undefined) {
-        this.platform.log.warn(
+        this.platform.logSetup(
+          'warn',
+          this.accessory.UUID,
           `Skipping unmapped button ${button.ButtonNumber} (${button.Name}) for ${this.accessory.context.device.DeviceType}`,
         )
         continue
@@ -723,7 +725,9 @@ export class PicoRemote {
       return {}
     }
 
-    this.platform.log.info(
+    this.platform.logSetup(
+      'info',
+      this.accessory.UUID,
       `[Matter] Pico remote '${fullName}' (${type}): creating ${parts.length} composed endpoint(s)`,
     )
     this.platform.log.debug(

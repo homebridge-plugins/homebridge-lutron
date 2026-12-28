@@ -83,6 +83,7 @@ describe('picoRemote.getMatterClusters', () => {
         info: vi.fn(),
         warn: vi.fn(),
       },
+      logSetup: vi.fn(),
     } as any
 
     const accessory = {

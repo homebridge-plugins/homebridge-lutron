@@ -76,18 +76,20 @@ export class OccupancySensorRouter {
           this.updateState(bridge.bridgeID, initial)
         }
 
-        // subscribe to occupancy updates for this bridge, and...
-        bridge
+        // subscribe to occupancy updates for this bridge, and resolve the
+        // promise that we'll subscribe to the bridge
+        let subscribed = false
+        const subscribe = () => bridge
           .subscribeToOccupancy(_handleOccupancyUpdate.bind(this))
           .then(_handleGlobalUpdate.bind(this))
-        // resolve the promise that we'll subscribe to the bridge
-          .then(() => resolve())
-          .catch(e => reject(e))
+          .then(() => {
+            subscribed = true
+            resolve()
+          })
 
         // when the bridge is disconnected, subscriptions are lost. re-establish them.
-        bridge.on('disconnected', () => {
-          bridge.subscribeToOccupancy(_handleOccupancyUpdate.bind(this))
-            .then(_handleGlobalUpdate.bind(this))
+        const resubscribe = () => {
+          subscribe()
             // Previously uncaught by design ("better to just blow it all up"),
             // but crashing the child bridge is the #236 failure class: the
             // restart corrupts the accessory cache and costs users their room
@@ -98,6 +100,16 @@ export class OccupancySensorRouter {
             .catch((e) => {
               logDebug('failed to re-subscribe to occupancy updates after reconnect:', e)
             })
+        }
+        bridge.on('disconnected', resubscribe)
+
+        subscribe().catch((e) => {
+          // The next registration subscribes again and adds its own listener,
+          // so do not leave this one behind.
+          if (!subscribed) {
+            bridge.removeListener('disconnected', resubscribe)
+            reject(e)
+          }
         })
       }),
     )

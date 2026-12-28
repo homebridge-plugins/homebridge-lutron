@@ -104,6 +104,9 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
     }
 
     const result = await this.wireAccessory(accessory, bridge, d)
+    if (result.kind === DeviceWireResultType.Skipped) {
+      this.failedDevices.delete(uuid)
+    }
 
     if (result.kind === DeviceWireResultType.Skipped && isDeliberateSkip(result.reason)) {
       if (isFromCache) {
@@ -154,7 +157,7 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         clusters = pico.getMatterClusters()
         this.log.debug(`[Matter] Pico remote ${fullName} (${d.DeviceType}): getMatterClusters returned ${Object.keys(clusters).length} top-level keys: ${Object.keys(clusters).join(', ')}`)
         if (clusters.parts && Array.isArray(clusters.parts)) {
-          this.log.info(`[Matter] Pico remote ${fullName} will register with ${clusters.parts.length} composed endpoints`)
+          this.logSetup('info', uuid, `[Matter] Pico remote ${fullName} will register with ${clusters.parts.length} composed endpoints`)
         }
         break
       }
@@ -384,7 +387,8 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         // stamped accessory.parts, so the later successful wire computes no
         // endpoint change and never re-registers.
         if (isFromCache) {
-          this.log.warn(`Could not refresh device data for cached Matter device ${fullName}; leaving accessory registered: ${result.reason}`)
+          this.logSetup('warn', uuid, `Could not refresh device data for cached Matter device ${fullName}; leaving accessory registered: ${result.reason}`)
+          this.failedDevices.add(uuid)
           return Promise.resolve(`Leaving cached Matter accessory registered (refresh failed): ${fullName}`)
         }
         return Promise.reject(new Error(`Failed to wire device ${fullName}: ${result.reason}`))
@@ -405,7 +409,7 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         // Mirror the base-class wiredDevices tracking so that subsequent
         // processAllDevices() passes (after reconfiguration or deviceheard
         // events) skip this device and avoid accumulating duplicate listeners.
-        this.wiredDevices.add(uuid)
+        this.markWired(uuid, fullName)
         if (!isFromCache) {
           this.accessories.set(accessory.UUID, accessory)
           mApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
