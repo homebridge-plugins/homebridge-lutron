@@ -48,7 +48,7 @@
   "dependencies": {
     "@homebridge/plugin-ui-utils": "^2.3.1",
     "lutron-leap": "^3.6.2",
-    "node-forge": "^1.4.6",
+    "node-forge": "^1.5.0",
     "typed-emitter": "^2.1.0"
   },
   "devDependencies": {
