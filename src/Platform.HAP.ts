@@ -333,7 +333,11 @@ export class LutronCasetaLeap
 
   secretsFromConfig(config: PlatformConfig): Map<string, BridgeAuthEntry> {
     const out = new Map()
-    for (const entry of config.secrets as Array<BridgeAuthEntry>) {
+    // There is no list until the first bridge is paired in the plugin settings
+    const secrets: Array<BridgeAuthEntry> = Array.isArray(config.secrets)
+      ? config.secrets
+      : []
+    for (const entry of secrets) {
       out.set(entry.bridgeid.toLowerCase(), {
         ca: entry.ca,
         key: entry.key,

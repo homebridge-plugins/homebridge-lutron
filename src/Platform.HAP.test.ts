@@ -167,6 +167,27 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('a config without a paired bridge', () => {
+  it.each([
+    ['no secrets', {}],
+    [
+      'secrets that are not a list',
+      { secrets: {} },
+    ],
+    [
+      'an empty list',
+      { secrets: [] },
+    ],
+  ])('does not stop homebridge with %s', (_name, extra) => {
+    const log = makeLog()
+    const api = makeApi()
+
+    expect(() => new LutronCasetaLeap(log, { platform: 'LutronCasetaLeap', ...extra } as any, api)).not.toThrow()
+    expect(log.error).toHaveBeenCalledWith('No bridge auth configured. Retiring.')
+    expect(api.on).not.toHaveBeenCalled()
+  })
+})
+
 describe('platform bridge discovery and watchdog wiring', () => {
   it('creates exactly one watchdog per bridge across repeated announces', async () => {
     const { platform } = makePlatform()

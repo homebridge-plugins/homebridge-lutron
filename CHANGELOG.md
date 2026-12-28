@@ -3,6 +3,7 @@
 ### Changed
 
 - chore: add the homepage to package.json
+- fix: start without a paired bridge, instead of stopping homebridge
 
 ## v3.2.5 (2026-12-27)
 
