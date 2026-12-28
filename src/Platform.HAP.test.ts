@@ -460,6 +460,40 @@ describe('getDeviceInfoWithRetry', () => {
     await assertion
     vi.useRealTimers()
   })
+
+  it('tries again when the bridge returns an empty list, as it does while starting up', async () => {
+    vi.useFakeTimers()
+    const { platform, log } = makePlatform()
+    const bridge = new SmartBridgeMock('abc123', {})
+    const device = { SerialNumber: 12345 }
+    bridge.getDeviceInfoImpl = vi.fn(async () => [])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([device] as any)
+
+    const attempt = platform.getDeviceInfoWithRetry(bridge)
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    await expect(attempt).resolves.toEqual([device])
+    expect(bridge.getDeviceInfoImpl).toHaveBeenCalledTimes(3)
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('ends with one clear warning when the list stays empty', async () => {
+    vi.useFakeTimers()
+    const { platform, log } = makePlatform()
+    const bridge = new SmartBridgeMock('abc123', {})
+    bridge.getDeviceInfoImpl = vi.fn(async () => [])
+
+    const attempt = platform.getDeviceInfoWithRetry(bridge)
+    await vi.advanceTimersByTimeAsync(65_000)
+
+    await expect(attempt).resolves.toEqual([])
+    expect(bridge.getDeviceInfoImpl).toHaveBeenCalledTimes(4)
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('returned no devices'))
+    expect(log.error).not.toHaveBeenCalled()
+  })
 })
 
 describe('matter platform cached-accessory preservation', () => {

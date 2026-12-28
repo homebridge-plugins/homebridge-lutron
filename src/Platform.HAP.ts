@@ -655,11 +655,22 @@ export class LutronCasetaLeap
         // unsettled getDeviceInfo() would keep this bridge in
         // activeScanBridges forever (the .finally in processAllDevices()
         // never runs), silently wedging every future scan.
-        return await withTimeout(bridge.getDeviceInfo(), 60_000, 'device inventory fetch timed out')
+        const devices = await withTimeout(bridge.getDeviceInfo(), 60_000, 'device inventory fetch timed out')
+        if (devices.length > 0) {
+          return devices
+        }
+        // lutron-leap hides a failed /device read and returns an empty list, so
+        // a bridge that is still starting up looks like one without devices.
+        lastError = undefined
+        this.log.debug(`Bridge ${bridge.bridgeID} returned no devices (attempt ${attempt + 1}/${delaysMs.length + 1})`)
       } catch (error) {
         lastError = error
         this.log.warn(`Device inventory fetch failed (attempt ${attempt + 1}/${delaysMs.length + 1}):`, error)
       }
+    }
+    if (lastError === undefined) {
+      this.log.warn(`Bridge ${bridge.bridgeID} returned no devices. It may still be starting up, or no devices are paired with it in the Lutron app.`)
+      return []
     }
     throw lastError
   }

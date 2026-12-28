@@ -1,3 +1,9 @@
+## v3.2.7 (Pending Release)
+
+### Changed
+
+- fix: try again when the bridge returns no devices, as it does while starting up
+
 ## v3.2.6 (2026-12-28)
 
 ### Changed
