@@ -1,4 +1,4 @@
-import type { PlatformAccessory, PlatformConfig } from 'homebridge'
+import type { MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge'
 
 import type { LutronCasetaLeapPluginConfig } from './settings.js'
 
@@ -53,9 +53,9 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
 /**
  * Creates a proxy class that instantiates the correct platform implementation
  * (HAP or Matter) at runtime based on the Homebridge API capabilities and the
- * user's configuration.  The proxy delegates the `configureAccessory` call
- * required by the `DynamicPlatformPlugin` interface to the chosen
- * implementation so that cached accessories are always tracked correctly.
+ * user's configuration.  The proxy delegates the `configureAccessory` and
+ * `configureMatterAccessory` calls of the `DynamicPlatformPlugin` interface to
+ * the chosen implementation so that cached accessories are always tracked correctly.
  *
  * @param HAPPlatform The standard HAP platform class constructor.
  * @param MatterPlatform The Matter platform class constructor.
@@ -81,6 +81,10 @@ export function createPlatformProxy(HAPPlatform: any, MatterPlatform: any): any 
 
     configureAccessory(accessory: PlatformAccessory): void {
       this.impl.configureAccessory(accessory)
+    }
+
+    configureMatterAccessory(accessory: MatterAccessory): void {
+      this.impl.configureMatterAccessory?.(accessory)
     }
   }
 }

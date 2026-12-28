@@ -105,6 +105,7 @@ vi.mock('lutron-leap', () => ({
 
 const { LutronCasetaLeap } = await import('./Platform.HAP.js')
 const { LutronCasetaLeapMatterPlatform } = await import('./Platform.Matter.js')
+const { createPlatformProxy } = await import('./utils.js')
 
 function makeLog(): any {
   return {
@@ -870,6 +871,173 @@ describe('retry of an unfinished device setup', () => {
     // A scan that was still running must not plan a new one.
     platform.processAllDevices(bridge)
     await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('matter command handlers after a restart', () => {
+  const makeDevice = (DeviceType: string) => ({
+    SerialNumber: 12345,
+    DeviceType,
+    FullyQualifiedName: ['Hall', 'Device'],
+    ModelNumber: 'MODEL',
+    LocalZones: [
+      { href: '/zone/1' },
+    ],
+  }) as any
+
+  // Goes through the class Homebridge gets, as that decides which cached
+  // accessories reach the platform.
+  function restart(DeviceType: string, caches: { homekit?: boolean, matter?: boolean }, context: any = {}) {
+    vi.useFakeTimers()
+    const device = makeDevice(DeviceType)
+    const log = makeLog()
+    const api = makeApi()
+    api.isMatterAvailable = () => true
+    api.isMatterEnabled = () => true
+    api.registerPlatformAccessories = vi.fn()
+    api.unregisterPlatformAccessories = vi.fn()
+    api.platformAccessory = class {
+      context = {}
+      constructor(public displayName: string, public UUID: string) {}
+    }
+    api.matter = {
+      registerPlatformAccessories: vi.fn(async () => {}),
+      unregisterPlatformAccessories: vi.fn(async () => {}),
+      deviceTypes: {
+        BridgedNode: {},
+        DimmableLight: {},
+        OnOffLight: {},
+        WindowCovering: {},
+        GenericSwitch: {
+          with: () => ({}),
+          requirements: {
+            server: {
+              mandatory: { Switch: {} },
+            },
+          },
+        },
+      },
+    }
+    const Proxy = createPlatformProxy(LutronCasetaLeap, LutronCasetaLeapMatterPlatform)
+    const proxy = new Proxy(log, {
+      platform: 'LutronCasetaLeap',
+      secrets: [SECRET],
+    }, api)
+    if (caches.homekit) {
+      proxy.configureAccessory({
+        UUID: 'uuid-12345',
+        displayName: 'Hall Device',
+        context: { device, ...context },
+        services: [],
+      })
+    }
+    if (caches.matter) {
+      proxy.configureMatterAccessory?.({ UUID: 'uuid-12345', displayName: 'Hall Device', context: {} })
+    }
+    const platform = proxy.impl
+    platform.wireAccessory = vi.fn(async (accessory: any) => {
+      accessory.context.device = device
+      return { kind: 0, name: 'Hall Device' }
+    })
+    const request = vi.fn(async () => ({}))
+    const bridge: any = new SmartBridgeMock('abc123', { request })
+    bridge.setBlindsTilt = vi.fn(async () => {})
+    bridge.getDeviceInfoImpl = async () => [device]
+    // The device classes are imported on first use, which takes real time.
+    const scanned = () => vi.waitFor(() => expect(platform.activeScanBridges.size).toBe(0))
+    const scan = async () => {
+      platform.processAllDevices(bridge)
+      await scanned()
+    }
+    return {
+      platform,
+      log,
+      matter: api.matter,
+      bridge,
+      request,
+      scan,
+      scanned,
+    }
+  }
+
+  it.each([
+    [
+      'WallDimmer',
+      (h: any) => h.levelControl.moveToLevel({ level: 127 }),
+    ],
+    [
+      'WallSwitch',
+      (h: any) => h.onOff.on(),
+    ],
+    [
+      'SerenaTiltOnlyWoodBlind',
+      (h: any) => h.windowCovering.goToTiltPercentage({ tiltPercent100thsValue: 5000 }),
+    ],
+  ])('registers a %s from both caches once, with handlers that reach the bridge', async (DeviceType, command) => {
+    const { matter, bridge, request, scan } = restart(DeviceType, { homekit: true, matter: true })
+
+    await scan()
+    await scan()
+
+    expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(1)
+    expect(matter.unregisterPlatformAccessories).not.toHaveBeenCalled()
+    await command(matter.registerPlatformAccessories.mock.calls[0][2][0].handlers)
+    expect(request.mock.calls.length + bridge.setBlindsTilt.mock.calls.length).toBe(1)
+  })
+
+  it.each([
+    [
+      'only in the matter cache',
+      { matter: true },
+    ],
+    ['new', {}],
+  ])('registers a dimmer that is %s once, with its handlers', async (_name, caches) => {
+    const { matter, scan } = restart('WallDimmer', caches)
+
+    await scan()
+    await scan()
+
+    expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(1)
+    expect(matter.registerPlatformAccessories.mock.calls[0][2][0].handlers.onOff).toBeDefined()
+    expect(matter.unregisterPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('does not add a matter copy of a dimmer that is only in the homekit cache', async () => {
+    const { matter, scan } = restart('WallDimmer', { homekit: true })
+
+    await scan()
+
+    expect(matter.registerPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('does not register a cached pico whose buttons are the same', async () => {
+    const parts = [
+      { id: 'button-1' },
+      { id: 'button-2' },
+    ]
+    const { platform, matter, scan } = restart('Pico2Button', { homekit: true, matter: true }, { parts })
+
+    await scan()
+
+    expect(platform.wiredDevices.size).toBe(1)
+    expect(matter.registerPlatformAccessories).not.toHaveBeenCalled()
+    expect(matter.unregisterPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('tries a failed registration again, without wiring the device twice', async () => {
+    const { platform, log, matter, scan, scanned } = restart('WallDimmer', { homekit: true, matter: true })
+    matter.registerPlatformAccessories.mockRejectedValueOnce(new Error('server not started'))
+
+    await scan()
+    expect(platform.wiredDevices.size).toBe(0)
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('server not started'))
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    await scanned()
+    expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(2)
+    expect(platform.wireAccessory).toHaveBeenCalledTimes(1)
+    expect(platform.wiredDevices.size).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
   })
 })

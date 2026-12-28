@@ -1,7 +1,9 @@
 // Type for Matter-required fields
 // Matter device type IDs (see CSA Device Library)
-import type { API, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
+import type { API, Logging, MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge'
 import type { DeviceDefinition, SmartBridge } from 'lutron-leap'
+
+import type { DeviceWireResult } from './Platform.HAP.js'
 
 import { DeviceWireResultType, isDeliberateSkip, LutronCasetaLeap } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
@@ -50,6 +52,13 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
     return (this.api as any).matter
   }
 
+  // UUIDs of accessories Homebridge restored from its Matter cache, and that
+  // have not been registered again in this run.
+  private restoredMatterAccessories: Set<string> = new Set()
+  // UUIDs of devices that were wired but whose Matter registration failed. The
+  // next try only registers, as wiring again would add their listeners twice.
+  private wiredButNotRegistered: Set<string> = new Set()
+
   constructor(log: Logging, config: PlatformConfig, api: API) {
     super(log, config, api)
     // Use this.log (wrapped by the base class with the user's logLevel) so
@@ -71,6 +80,10 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
       return anyApi.matter
     }
     return undefined
+  }
+
+  configureMatterAccessory(accessory: MatterAccessory): void {
+    this.restoredMatterAccessories.add(accessory.UUID)
   }
 
   /**
@@ -103,7 +116,9 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
       this.log.debug(`Device ${fullName} not found in accessory cache (Matter mode)`)
     }
 
-    const result = await this.wireAccessory(accessory, bridge, d)
+    const result: DeviceWireResult = this.wiredButNotRegistered.has(uuid)
+      ? { kind: DeviceWireResultType.Success, name: fullName }
+      : await this.wireAccessory(accessory, bridge, d)
     if (result.kind === DeviceWireResultType.Skipped) {
       this.failedDevices.delete(uuid)
     }
@@ -406,6 +421,22 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         return Promise.resolve(`Skipped setting up device: ${result.reason}`)
       }
       case DeviceWireResultType.Success: {
+        // An accessory in both caches (HomeKit was used after Matter) is not
+        // new, but Homebridge can not save its command handlers. Without a
+        // registration in this run, Home shows a change and Lutron never gets
+        // it. No unregister first: Homebridge then attaches to the restored
+        // accessory, which keeps its pairing, room and state. One that is only
+        // in the HomeKit cache is left alone, or it would show up twice.
+        if (isFromCache && handlers && this.restoredMatterAccessories.has(uuid)) {
+          try {
+            await mApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+          } catch (error) {
+            this.wiredButNotRegistered.add(uuid)
+            throw new Error(`Failed to register ${fullName} with Matter: ${error}`)
+          }
+          this.wiredButNotRegistered.delete(uuid)
+          this.restoredMatterAccessories.delete(uuid)
+        }
         // Mirror the base-class wiredDevices tracking so that subsequent
         // processAllDevices() passes (after reconfiguration or deviceheard
         // events) skip this device and avoid accumulating duplicate listeners.
