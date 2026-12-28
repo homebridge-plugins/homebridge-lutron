@@ -55,9 +55,9 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
   // UUIDs of accessories Homebridge restored from its Matter cache, and that
   // have not been registered again in this run.
   private restoredMatterAccessories: Set<string> = new Set()
-  // UUIDs of devices that were wired but whose Matter registration failed. The
+  // Devices that were wired but whose Matter registration failed, by UUID. The
   // next try only registers, as wiring again would add their listeners twice.
-  private wiredButNotRegistered: Set<string> = new Set()
+  private wiredButNotRegistered: Map<string, PlatformAccessory> = new Map()
 
   constructor(log: Logging, config: PlatformConfig, api: API) {
     super(log, config, api)
@@ -110,6 +110,9 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
     let isFromCache = true
     if (accessory === undefined) {
       isFromCache = false
+      accessory = this.wiredButNotRegistered.get(uuid)
+    }
+    if (accessory === undefined) {
       // Use the PlatformAccessory constructor from the API
       const PlatformAccessoryCtor = this.api.platformAccessory as unknown as { new(name: string, uuid: string): PlatformAccessory }
       accessory = new PlatformAccessoryCtor(fullName, uuid)
@@ -427,11 +430,15 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         // it. No unregister first: Homebridge then attaches to the restored
         // accessory, which keeps its pairing, room and state. One that is only
         // in the HomeKit cache is left alone, or it would show up twice.
-        if (isFromCache && handlers && this.restoredMatterAccessories.has(uuid)) {
+        //
+        // Homebridge rejects a registration when the Matter server of the bridge
+        // could not start. Never leave that promise alone: an unhandled one
+        // stops Homebridge, with the HomeKit accessories of every plugin.
+        if (!isFromCache || (handlers && this.restoredMatterAccessories.has(uuid))) {
           try {
             await mApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
           } catch (error) {
-            this.wiredButNotRegistered.add(uuid)
+            this.wiredButNotRegistered.set(uuid, accessory)
             throw new Error(`Failed to register ${fullName} with Matter: ${error}`)
           }
           this.wiredButNotRegistered.delete(uuid)
@@ -443,7 +450,6 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
         this.markWired(uuid, fullName)
         if (!isFromCache) {
           this.accessories.set(accessory.UUID, accessory)
-          mApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
           this.log.debug(`registered new device ${fullName} (Matter) because it was new`)
         } else if (shouldRefreshCachedMatterAccessory) {
           await mApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])

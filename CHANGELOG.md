@@ -6,6 +6,7 @@
 - fix: keep trying to set up devices that failed at startup, instead of leaving them dead
 - fix: notice when a pico button could not be subscribed at startup, and set the pico up again
 - fix(matter): make dimmers, switches and blinds work again after homekit was used in between
+- fix(matter): keep homebridge running when a new device can not be added to matter
 
 ## v3.2.6 (2026-12-28)
 

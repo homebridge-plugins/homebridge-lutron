@@ -1025,8 +1025,18 @@ describe('matter command handlers after a restart', () => {
     expect(matter.unregisterPlatformAccessories).not.toHaveBeenCalled()
   })
 
-  it('tries a failed registration again, without wiring the device twice', async () => {
-    const { platform, log, matter, scan, scanned } = restart('WallDimmer', { homekit: true, matter: true })
+  it.each([
+    [
+      'from both caches',
+      { homekit: true, matter: true },
+    ],
+    [
+      'only in the matter cache',
+      { matter: true },
+    ],
+    ['new', {}],
+  ])('tries a failed registration of a dimmer that is %s again, without wiring it twice', async (_name, caches) => {
+    const { platform, log, matter, scan, scanned } = restart('WallDimmer', caches)
     matter.registerPlatformAccessories.mockRejectedValueOnce(new Error('server not started'))
 
     await scan()
