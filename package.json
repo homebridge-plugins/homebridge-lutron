@@ -2,7 +2,7 @@
   "name": "@homebridge-plugins/homebridge-lutron",
   "displayName": "Homebridge Lutron",
   "type": "module",
-  "version": "3.2.6",
+  "version": "3.2.7",
   "description": "Homebridge support for Lutron",
   "license": "Apache-2.0",
   "homepage": "https://github.com/homebridge-plugins/homebridge-lutron",
