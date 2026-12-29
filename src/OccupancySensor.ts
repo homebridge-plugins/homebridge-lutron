@@ -63,8 +63,7 @@ export class OccupancySensor {
     this.service.getCharacteristic(this.platform.api.hap.Characteristic.OccupancyDetected).onGet(() =>
       this.state === 'Occupied'
         ? this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_DETECTED
-        : this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED,
-    )
+        : this.platform.api.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED)
 
     // If the status is 'Unknown', the sensor is not active. If 'Occupied'
     // or 'Unoccupied', active.

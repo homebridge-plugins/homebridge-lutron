@@ -40,7 +40,7 @@ export default antfu(
         { allowSingleLine: true },
       ],
       'style/quote-props': ['error', 'consistent-as-needed'],
-      'test/no-only-tests': 'error',
+      'test/no-focused-tests': 'error',
       'unused-imports/no-unused-vars': [
         'error',
         { caughtErrors: 'none' },
