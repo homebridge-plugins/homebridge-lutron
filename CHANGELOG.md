@@ -7,6 +7,7 @@
 - fix(schema): show the logo above the settings form
 - chore(github): let Dependabot check for updates once a month, with small updates together
 - fix: use our own copy of lutron-leap, without packages with known security problems
+- fix(ui): show a bridge once on the settings page when its address changes
 
 ## v3.2.7 (2026-12-29)
 

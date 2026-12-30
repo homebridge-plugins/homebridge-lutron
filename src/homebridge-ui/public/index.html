@@ -178,9 +178,18 @@
             function handleDiscovered(bridgeInfo) {
                 bridgeInfo = bridgeInfo.data;
                 console.log('found bridge', bridgeInfo);
-                const bridge = new Bridge(bridgeInfo.systype, bridgeInfo.bridgeid, bridgeInfo.ipAddr);
-                bridgeList.append(bridge.getElem());
-                bridgeMap.set(bridgeInfo.bridgeid, bridge);
+                let bridge = bridgeMap.get(bridgeInfo.bridgeid);
+                if (bridge === undefined) {
+                    bridge = new Bridge(bridgeInfo.systype, bridgeInfo.bridgeid, bridgeInfo.ipAddr);
+                    bridgeList.append(bridge.getElem());
+                    bridgeMap.set(bridgeInfo.bridgeid, bridge);
+                } else {
+                    // the same bridge again, because it has a new address
+                    clearTimeout(bridge.connTimeout);
+                    clearTimeout(bridge.pendTimeout);
+                    bridge.systype = bridgeInfo.systype;
+                    bridge.ipAddr = bridgeInfo.ipAddr;
+                }
 
                 const s = secretMap.get(bridge.bridgeid);
                 if (s !== undefined) {
