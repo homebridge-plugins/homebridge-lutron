@@ -1,5 +1,5 @@
+import { BridgeFinder, LeapClient, PairingClient } from '@homebridge-plugins/lutron-leap'
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils'
-import { BridgeFinder, LeapClient, PairingClient } from 'lutron-leap'
 import forge from 'node-forge'
 
 interface Secrets {

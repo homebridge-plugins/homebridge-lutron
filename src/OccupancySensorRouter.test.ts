@@ -1,8 +1,8 @@
-import type { MultipleOccupancyGroupStatus, SmartBridge } from 'lutron-leap'
+import type { MultipleOccupancyGroupStatus, SmartBridge } from '@homebridge-plugins/lutron-leap'
 
 import { log } from 'node:console'
 
-import { Response } from 'lutron-leap'
+import { Response } from '@homebridge-plugins/lutron-leap'
 import { describe, expect, it, vi } from 'vitest'
 
 import { OccupancySensorRouter } from './OccupancySensorRouter.js'

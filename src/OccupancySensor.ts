@@ -1,5 +1,5 @@
+import type { OccupancyStatus, OneAreaDefinition, SmartBridge } from '@homebridge-plugins/lutron-leap'
 import type { PlatformAccessory, Service } from 'homebridge'
-import type { OccupancyStatus, OneAreaDefinition, SmartBridge } from 'lutron-leap'
 
 import type { DeviceWireResult, LutronCasetaLeap } from './Platform.HAP.js'
 

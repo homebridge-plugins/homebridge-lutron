@@ -1,5 +1,5 @@
+import type { DeviceDefinition, OneZoneStatus, Response, SmartBridge } from '@homebridge-plugins/lutron-leap'
 import type { CharacteristicGetCallback, CharacteristicSetCallback, CharacteristicValue, PlatformAccessory, Service } from 'homebridge'
-import type { DeviceDefinition, OneZoneStatus, Response, SmartBridge } from 'lutron-leap'
 
 import type { LutronCasetaLeap } from './Platform.HAP.js'
 
