@@ -11,7 +11,7 @@ Guidance for AI coding agents working in this repository. The fuller version of 
 
 ## Key architecture facts
 
-- Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`) exposing Lutron Caséta devices through a Lutron Smart Bridge over the local LEAP protocol via the `lutron-leap` library.
+- Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`) exposing Lutron Caséta devices through a Lutron Smart Bridge over the local LEAP protocol via the `@homebridge-plugins/lutron-leap` library (our own copy of `lutron-leap`, pinned to an exact version).
 - `src/index.ts` registers a runtime HAP/Matter proxy (`createPlatformProxy` in `src/utils.ts`); keep `api.matter?.…` / Matter calls optional-chained.
 - Pairing: `src/homebridge-ui/server.ts` discovers bridges (`BridgeFinder`), associates via button press (`PairingClient`), and generates the TLS cert pair with `node-forge`, stored back into the plugin config.
 - Device types map to classes wired in `Platform.HAP.ts`: `WallDimmer`, `WallSwitch`, `SerenaTiltOnlyWoodBlinds`, `PicoRemote` (stateless switches, with `ButtonState.ts`), `OccupancySensor` (+ `OccupancySensorRouter.ts`).

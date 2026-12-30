@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): update the antfu eslint config to v11
+- fix: use our own copy of lutron-leap, without packages with known security problems
 
 ## v3.2.7 (2026-12-29)
 

@@ -17,7 +17,7 @@ Supported Node: `^22.12.0 || ^24.0.0`. Homebridge: `^1.11.4 || ^2.0.0`.
 
 ## Architecture
 
-Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@homebridge-plugins/homebridge-lutron`) exposing Lutron Caséta / RA2 Select devices to HomeKit through a Lutron Smart Bridge (Bridge 2 / Pro) over the local LEAP protocol, using the [`lutron-leap`](https://www.npmjs.com/package/lutron-leap) library.
+Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@homebridge-plugins/homebridge-lutron`) exposing Lutron Caséta / RA2 Select devices to HomeKit through a Lutron Smart Bridge (Bridge 2 / Pro) over the local LEAP protocol, using the `@homebridge-plugins/lutron-leap` library.
 
 ### HAP/Matter platform selection
 
@@ -26,6 +26,10 @@ Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@ho
 ### Bridge connection and pairing
 
 The bridge speaks LEAP over a mutually-authenticated TLS socket, so each bridge needs a certificate pair. `src/homebridge-ui/server.ts` (a `HomebridgePluginUiServer`) drives pairing from the settings UI: `BridgeFinder` discovers bridges on the network, `PairingClient` performs the button-press association, and `node-forge` generates the CA/key/cert stored back into the plugin config. `Platform.HAP.ts` then opens a `LeapClient` per bridge and enumerates devices.
+
+### Lutron library
+
+`@homebridge-plugins/lutron-leap` is our own copy of [`lutron-leap`](https://github.com/thenewwazoo/lutron-leap-js) 3.6.2, without its packages with known security problems, and with two fixes for finding a bridge. It is GPL-3.0, so keep its code in its own repository and not in this one. Keep it pinned to an exact version. Comments that say `lutron-leap` are about this library.
 
 ### Device classes
 

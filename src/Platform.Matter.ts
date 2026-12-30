@@ -1,7 +1,7 @@
+import type { DeviceDefinition, SmartBridge } from '@homebridge-plugins/lutron-leap'
 // Type for Matter-required fields
 // Matter device type IDs (see CSA Device Library)
 import type { API, Logging, MatterAccessory, PlatformAccessory, PlatformConfig } from 'homebridge'
-import type { DeviceDefinition, SmartBridge } from 'lutron-leap'
 
 import type { DeviceWireResult } from './Platform.HAP.js'
 

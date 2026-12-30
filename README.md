@@ -52,7 +52,7 @@ Homebridge plugin to integrate Lutron Caséta devices into HomeKit
 
 ### Credits
 
-- To Brandon Matthews: the original creator of this plugin and the author of the underlying [`lutron-leap`](https://www.npmjs.com/package/lutron-leap) library.
+- To Brandon Matthews: the original creator of this plugin and the author of the underlying [`lutron-leap`](https://www.npmjs.com/package/lutron-leap) library. The plugin uses [our own copy](https://github.com/homebridge-plugins/lutron-leap) of it.
 - To the creators/contributors of [Homebridge](https://homebridge.io) who make this plugin possible.
 
 ### Disclaimer

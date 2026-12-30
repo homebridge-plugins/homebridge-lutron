@@ -95,7 +95,7 @@ const { LeapClientMock, SmartBridgeMock, BridgeFinderMock } = vi.hoisted(() => {
   return { LeapClientMock, SmartBridgeMock, BridgeFinderMock }
 })
 
-vi.mock('lutron-leap', () => ({
+vi.mock('@homebridge-plugins/lutron-leap', () => ({
   BridgeFinder: BridgeFinderMock,
   LeapClient: LeapClientMock,
   SmartBridge: SmartBridgeMock,
@@ -203,9 +203,9 @@ describe('platform bridge discovery and watchdog wiring', () => {
   })
 
   it('records a newly announced address even while a reconfigure is in flight', async () => {
-    // Regression test. BridgeFinder only emits on an absent-to-present
-    // transition, so a dropped announce is usually the only one carrying a new
-    // DHCP address. Returning early without recording it left the watchdog
+    // Regression test. BridgeFinder only emits when a bridge appears or
+    // its address changes, so a dropped announce is usually the only one
+    // carrying a new DHCP address. Returning early without recording it left the watchdog
     // rebuilding clients for a dead address forever.
     const { platform } = makePlatform()
     await platform.handleBridgeDiscovery(announce)
