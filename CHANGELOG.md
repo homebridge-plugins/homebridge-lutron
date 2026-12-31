@@ -6,6 +6,7 @@
 - fix: use our own copy of lutron-leap, without packages with known security problems
 - fix(ui): show a bridge once on the settings page when its address changes
 - fix(ui): do not send the private key of a bridge back to the settings page
+- fix(schema): keep the logSSLKeyDangerous option when the settings are saved
 
 ## v3.2.7 (2026-12-29)
 
