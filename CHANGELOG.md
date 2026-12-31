@@ -15,6 +15,7 @@
 - feat(ui): find the devices of the bridges, and choose which ones go to apple home
 - chore: remove ts-node, nodemon and typedoc, which nothing uses
 - chore: use the same typescript settings as the other plugins
+- ci: use the same release workflow as the other plugins
 
 ## v3.2.7 (2026-12-29)
 

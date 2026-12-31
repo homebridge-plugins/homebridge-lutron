@@ -24,8 +24,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  eslint:
+    uses: homebridge/.github/.github/workflows/eslint.yml@latest
+
   publish:
     if: ${{ github.repository == 'homebridge-plugins/homebridge-lutron' }}
+    needs: eslint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -41,10 +45,7 @@ jobs:
         run: npm install -g npm@latest
 
       - name: Install dependencies
-        run: npm i
-
-      - name: Run lint
-        run: npm run lint
+        run: npm ci
 
       - name: Determine release type
         id: release-type
