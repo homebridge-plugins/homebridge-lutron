@@ -638,6 +638,137 @@ describe('matter platform cached-accessory preservation', () => {
   })
 })
 
+describe('serial selection with matter after a restart', () => {
+  const pico = {
+    SerialNumber: 12345,
+    DeviceType: 'Pico2Button',
+    FullyQualifiedName: ['Kitchen', 'Pico'],
+    ModelNumber: 'PJ2-2B',
+  } as any
+
+  // Goes through the class Homebridge gets, with the real device wiring, as
+  // that is where the selection is applied.
+  function makeMatterPlatform(options = {}) {
+    const api = makeApi()
+    api.isMatterAvailable = api.isMatterEnabled = () => true
+    api.platformAccessory = class {
+      context = {}
+      services = []
+      constructor(public displayName: string, public UUID: string) {}
+    }
+    api.matter = {
+      registerPlatformAccessories: vi.fn(async () => {}),
+      unregisterPlatformAccessories: vi.fn(async () => {}),
+      deviceTypes: { BridgedNode: {}, GenericSwitch: {} },
+    }
+    api.unregisterPlatformAccessories = vi.fn()
+    const Proxy = createPlatformProxy(LutronCasetaLeap, LutronCasetaLeapMatterPlatform)
+    const proxy: any = new Proxy(makeLog(), {
+      platform: 'LutronCasetaLeap',
+      secrets: [SECRET],
+      options,
+    }, api)
+    return { platform: proxy.impl, proxy, api }
+  }
+
+  function matterRestore(serial = pico.SerialNumber) {
+    return {
+      UUID: `uuid-${serial}`,
+      displayName: 'Pico',
+      deviceType: { name: 'BridgedNode', code: 19 },
+      parts: [
+        { id: 'button-1' },
+        { id: 'button-2' },
+      ],
+      context: {},
+    }
+  }
+
+  const uuids = (mock: any) => mock.mock.calls.map((call: any[]) => call[2][0].UUID)
+
+  it('keeps the selected Pico of nine on its original endpoints and removes the other eight', async () => {
+    const { platform, proxy, api } = makeMatterPlatform({
+      deviceExposureMode: 'include',
+      deviceSerials: ['12345'],
+    })
+    const restored = Array.from({ length: 9 }, (_, i) => matterRestore(pico.SerialNumber + i))
+    restored.forEach(device => proxy.configureMatterAccessory(device))
+    const { PicoRemote } = await import('./PicoRemote.js')
+    using initialize = vi.spyOn(PicoRemote.prototype, 'initialize').mockResolvedValue({
+      kind: DeviceWireResultType.Success,
+      name: 'Pico',
+    })
+    const bridge = new SmartBridgeMock('abc123', {})
+    for (let i = 0; i < restored.length; i++) {
+      await platform.processDevice(bridge, { ...pico, SerialNumber: pico.SerialNumber + i })
+    }
+
+    expect(initialize).toHaveBeenCalledOnce()
+    expect(uuids(api.matter.unregisterPlatformAccessories)).toEqual(restored.slice(1).map(device => device.UUID))
+    expect(uuids(api.matter.registerPlatformAccessories)).toEqual([restored[0].UUID])
+    const [attached] = api.matter.registerPlatformAccessories.mock.calls[0][2]
+    expect(attached.parts.map((part: any) => part.id)).toEqual(restored[0].parts.map(part => part.id))
+    expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'the matter cache, by device type',
+      { matter: true },
+      {
+        excludedDeviceTypes: ['Pico2Button'],
+      },
+    ],
+    [
+      'the matter cache, by serial',
+      { matter: true },
+      { deviceExposureMode: 'include', deviceSerials: [] },
+    ],
+    [
+      'both caches, by serial',
+      { homekit: true, matter: true },
+      {
+        deviceExposureMode: 'exclude',
+        deviceSerials: ['12345'],
+      },
+    ],
+  ])('removes an excluded device that is in %s', async (_name, caches: { homekit?: boolean, matter?: boolean }, options) => {
+    const { platform, proxy, api } = makeMatterPlatform(options)
+    if (caches.homekit) {
+      proxy.configureAccessory(new api.platformAccessory('Pico', 'uuid-12345'))
+    }
+    proxy.configureMatterAccessory(matterRestore())
+    const bridge = new SmartBridgeMock('abc123', {})
+
+    await platform.processDevice(bridge, pico)
+    await platform.processDevice(bridge, pico)
+
+    expect(uuids(api.matter.unregisterPlatformAccessories)).toEqual(['uuid-12345'])
+    expect(uuids(api.unregisterPlatformAccessories)).toEqual(caches.homekit
+      ? ['uuid-12345']
+      : [])
+    expect(platform.accessories.has('uuid-12345')).toBe(false)
+    expect(api.matter.registerPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('tries again to remove an excluded device when matter was not ready', async () => {
+    vi.useFakeTimers()
+    const { platform, proxy, api } = makeMatterPlatform({ deviceExposureMode: 'include', deviceSerials: [] })
+    proxy.configureAccessory(new api.platformAccessory('Pico', 'uuid-12345'))
+    proxy.configureMatterAccessory(matterRestore())
+    api.matter.unregisterPlatformAccessories.mockRejectedValueOnce(new Error('server not started'))
+    const bridge: any = new SmartBridgeMock('abc123', {})
+    bridge.getDeviceInfoImpl = async () => [pico]
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(api.matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(2)
+    expect(uuids(api.unregisterPlatformAccessories)).toEqual(['uuid-12345'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('in-flight wiring guard', () => {
   it('does not wire the same device twice while a slow wire is still in flight', async () => {
     // The scan timeout bounds the SCAN, not the wiring: a processDevice that

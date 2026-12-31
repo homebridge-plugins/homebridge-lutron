@@ -127,12 +127,17 @@ export class LutronCasetaLeapMatterPlatform extends LutronCasetaLeap {
     }
 
     if (result.kind === DeviceWireResultType.Excluded) {
-      if (isFromCache) {
-        // In Matter mode, accessories can exist in both HAP and Matter registries.
-        // Remove from both so previously cached accessories are fully purged.
-        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
-        mApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
-        this.accessories.delete(accessory.UUID)
+      if (isFromCache || this.restoredMatterAccessories.has(uuid)) {
+        // In Matter mode, accessories can exist in the HAP registry, the Matter
+        // registry or both. Remove from each so cached accessories are fully
+        // purged. Matter goes first: it rejects while its server is not running,
+        // and the next scan then has to find this device in the cache again.
+        await mApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+        this.restoredMatterAccessories.delete(uuid)
+        if (isFromCache) {
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+          this.accessories.delete(uuid)
+        }
         this.log.info(`Unregistered cached Matter accessory ${fullName}: ${result.reason}`)
         return Promise.resolve(`Removed cached Matter accessory for excluded device: ${fullName}`)
       }

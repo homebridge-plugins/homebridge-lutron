@@ -7,6 +7,7 @@
 - fix(schema): show the logo above the settings form
 - chore(github): let Dependabot check for updates once a month, with small updates together
 - feat: select devices to expose by Lutron serial number (@danhon)
+- fix(matter): remove an excluded device that is only in the matter cache
 
 ## v3.2.7 (2026-12-29)
 
