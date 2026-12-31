@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-- `npm run build` — `rimraf ./dist && tsc && npm run plugin-ui`. The `plugin-ui` step rsyncs `src/homebridge-ui/public/index.html` into `dist/` (the custom settings UI). Skipping it produces a broken published package.
+- `npm run build` — `rimraf ./dist && tsc && npm run plugin-ui`. The `plugin-ui` step makes the settings page out of the `ui` folder with `@bwp91/plugin-ui-kit`, and puts it into `dist/` (the custom settings UI). Skipping it produces a broken published package.
 - `npm run lint` — ESLint over the whole repo with `--max-warnings=0`. CI fails on any warning. `npm run lint:fix` to autofix.
 - `npm test` — vitest, colocated `src/**/*.test.ts` files. `npm run test:watch` and `npm run test-coverage` also available.
 - `npm run watch` — build, `npm link`, then `nodemon`: recompiles and restarts `homebridge -U ./test/hbConfig -D` on `src/**/*.ts` changes. `./test/hbConfig` is gitignored; create it locally with a `config.json` holding a paired bridge.
@@ -17,7 +17,7 @@ Supported Node: `^22.12.0 || ^24.0.0`. Homebridge: `^1.11.4 || ^2.0.0`.
 
 ## Architecture
 
-Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@homebridge-plugins/homebridge-lutron`) exposing Lutron Caséta / RA2 Select devices to HomeKit through a Lutron Smart Bridge (Bridge 2 / Pro) over the local LEAP protocol, using the [`lutron-leap`](https://www.npmjs.com/package/lutron-leap) library.
+Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@homebridge-plugins/homebridge-lutron`) exposing Lutron Caséta / RA2 Select devices to HomeKit through a Lutron Smart Bridge (Bridge 2 / Pro) over the local LEAP protocol, using the `@homebridge-plugins/lutron-leap` library.
 
 ### HAP/Matter platform selection
 
@@ -26,6 +26,10 @@ Homebridge dynamic platform plugin (`platform: "LutronCasetaLeap"`, package `@ho
 ### Bridge connection and pairing
 
 The bridge speaks LEAP over a mutually-authenticated TLS socket, so each bridge needs a certificate pair. `src/homebridge-ui/server.ts` (a `HomebridgePluginUiServer`) drives pairing from the settings UI: `BridgeFinder` discovers bridges on the network, `PairingClient` performs the button-press association, and `node-forge` generates the CA/key/cert stored back into the plugin config. `Platform.HAP.ts` then opens a `LeapClient` per bridge and enumerates devices.
+
+### Lutron library
+
+`@homebridge-plugins/lutron-leap` is our own copy of [`lutron-leap`](https://github.com/thenewwazoo/lutron-leap-js) 3.6.2, without its packages with known security problems, and with two fixes for finding a bridge. It is GPL-3.0, so keep its code in its own repository and not in this one. Keep it pinned to an exact version. Comments that say `lutron-leap` are about this library.
 
 ### Device classes
 

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 // lutron-leap opens real sockets and starts mDNS discovery on import, so the
 // whole module is replaced with the little the platform constructor touches.
-vi.mock('lutron-leap', () => ({
+vi.mock('@homebridge-plugins/lutron-leap', () => ({
   BridgeFinder: class {
     on() {
       return this

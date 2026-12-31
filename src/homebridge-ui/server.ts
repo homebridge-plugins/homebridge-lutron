@@ -1,5 +1,5 @@
+import { BridgeFinder, LEAP_PORT, LeapClient, PairingClient, SmartBridge } from '@homebridge-plugins/lutron-leap'
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils'
-import { BridgeFinder, LEAP_PORT, LeapClient, PairingClient, SmartBridge } from 'lutron-leap'
 import forge from 'node-forge'
 
 import { normalizeDeviceSerial } from '../settings.js'
@@ -81,8 +81,8 @@ class PluginUiServer extends HomebridgePluginUiServer {
   }
 
   async doConnect({ secrets, bridgeid, ipAddr }: ConnectParams): Promise<void> {
-    // console.log('Got request to connect', bridgeid, 'at', ipAddr, ' with secrets', JSON.stringify(secrets))
-    this.pushEvent('toast', { message: `Got request to connect ${bridgeid} at ${ipAddr} with secrets ${JSON.stringify(secrets)}` })
+    // console.log('Got request to connect', bridgeid, 'at', ipAddr)
+    this.pushEvent('toast', { message: `Got request to connect ${bridgeid} at ${ipAddr}` })
     try {
       const client = new LeapClient(ipAddr, 8081, secrets.ca, secrets.key, secrets.cert)
       await client.connect()

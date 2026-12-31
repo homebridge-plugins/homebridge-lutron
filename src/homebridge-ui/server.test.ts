@@ -19,7 +19,7 @@ vi.mock('@homebridge/plugin-ui-utils', () => ({
   },
 }))
 
-vi.mock('lutron-leap', () => ({
+vi.mock('@homebridge-plugins/lutron-leap', () => ({
   LEAP_PORT: 8081,
   BridgeFinder: class { on() {} },
   LeapClient: class {
@@ -94,4 +94,12 @@ describe('settings device inventory', () => {
     await assertion
     expect(close).toHaveBeenCalledOnce()
   })
+})
+
+/** Whoever has the key of a bridge can control the lights, so the server must not send it around. */
+it('connects to a bridge without sending its keys back to the page', async () => {
+  await handlers.get('/connect')!(params)
+
+  expect(pushEvent).toHaveBeenLastCalledWith('connected', 'ABC')
+  expect(JSON.stringify(pushEvent.mock.calls)).not.toMatch(/test-(?:ca|cert|key)/)
 })

@@ -1,11 +1,11 @@
+import type { ButtonDefinition, OneButtonStatusEvent, Response, SmartBridge } from '@homebridge-plugins/lutron-leap'
 import type { Characteristic, PlatformAccessory, Service } from 'homebridge'
-import type { ButtonDefinition, OneButtonStatusEvent, Response, SmartBridge } from 'lutron-leap'
 
 import type { DeviceWireResult, GlobalOptions, LutronCasetaLeap } from './Platform.HAP.js'
 
 import { inspect } from 'node:util'
 
-import { ExceptionDetail } from 'lutron-leap'
+import { ExceptionDetail } from '@homebridge-plugins/lutron-leap'
 
 import { ButtonTracker } from './ButtonState.js'
 import { logButtonPress } from './Logger.js'

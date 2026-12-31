@@ -1,4 +1,4 @@
-import type { Href, MultipleOccupancyGroupStatus, OccupancyStatus, Response, SmartBridge } from 'lutron-leap'
+import type { Href, MultipleOccupancyGroupStatus, OccupancyStatus, Response, SmartBridge } from '@homebridge-plugins/lutron-leap'
 
 import util from 'node:util'
 

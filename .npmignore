@@ -148,3 +148,6 @@ vitest.config.js
 
 # notes for ai coding assistants, kept in the repo
 CLAUDE.md
+
+# the source of the settings page
+/ui

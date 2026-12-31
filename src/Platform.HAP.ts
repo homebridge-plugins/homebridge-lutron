@@ -1,10 +1,10 @@
-import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
 import type {
   BridgeNetInfo,
   DeviceDefinition,
   OneDeviceStatus,
   Response,
-} from 'lutron-leap'
+} from '@homebridge-plugins/lutron-leap'
+import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
 import type TypedEmitter from 'typed-emitter'
 
 import type { ButtonPressLogLevel, LogLevelOption } from './Logger.js'
@@ -15,13 +15,13 @@ import fs from 'node:fs'
 import process from 'node:process'
 import v8 from 'node:v8'
 
-import { APIEvent } from 'homebridge'
 import {
   BridgeFinder,
   LEAP_PORT,
   LeapClient,
   SmartBridge,
-} from 'lutron-leap'
+} from '@homebridge-plugins/lutron-leap'
+import { APIEvent } from 'homebridge'
 
 import { ConnectionWatchdog } from './ConnectionWatchdog.js'
 import { createFilteredLogger } from './Logger.js'
@@ -400,9 +400,9 @@ export class LutronCasetaLeap
     const bridgeID = bridgeInfo.bridgeid.toLowerCase()
 
     // Record the address before any early return below. BridgeFinder only
-    // emits 'discovered' on an absent-to-present transition, so an announce
-    // dropped here is usually the ONLY one that will ever carry a new DHCP
-    // address. Returning early without recording it would leave the watchdog
+    // emits 'discovered' when a bridge appears or its address changes, so an
+    // announce dropped here is usually the ONLY one that will ever carry a new
+    // DHCP address. Returning early without recording it would leave the watchdog
     // rebuilding clients for an address the bridge no longer has, which is the
     // exact permanent-wedge this watchdog exists to prevent.
     if (this.secrets.has(bridgeID)) {

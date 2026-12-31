@@ -3,11 +3,14 @@
 ### Changed
 
 - chore(deps): update the antfu eslint config to v11
+- fix: use our own copy of lutron-leap, without packages with known security problems
+- fix(ui): show a bridge once on the settings page when its address changes
+- fix(ui): do not send the private key of a bridge back to the settings page
+- fix(schema): keep the logSSLKeyDangerous option when the settings are saved
+- feat(ui): use the shared settings page of the homebridge plugins
 - docs: remove the dark corners around the app icon in the logo
 - fix(schema): show the logo above the settings form
-- chore(github): let Dependabot check for updates once a month, with small updates together
-- feat: select devices to expose by Lutron serial number (@danhon)
-- fix(matter): remove an excluded device that is only in the matter cache
+- feat: select devices to expose by Lutron serial number (#301) (@danhon)
 
 ## v3.2.7 (2026-12-29)
 
