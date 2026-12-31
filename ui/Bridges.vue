@@ -4,7 +4,7 @@ import type { ConfigEntry } from '@bwp91/plugin-ui-kit'
 
 import type { Bridge } from './bridges.js'
 
-import { changeConfig, errorText, getHost, readConfig, request, showError, StatusDot } from '@bwp91/plugin-ui-kit'
+import { changeConfig, EmptyText, errorText, getHost, ListRow, readConfig, request, showError, StatusDot } from '@bwp91/plugin-ui-kit'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 import { bridges, isSame } from './bridges.js'
@@ -154,17 +154,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <p v-if="!bridges.length" class="text-center text-muted">
-    Searching for bridges...
-  </p>
-  <section v-for="bridge in bridges" :key="bridge.bridgeid" class="uk-card" :aria-label="`${bridge.systype} ${bridge.bridgeid}`">
-    <div class="d-flex justify-content-between align-items-center">
-      <div class="pe-2">
-        <h6>{{ bridge.systype }} {{ bridge.bridgeid }}</h6>
-        <div class="text-muted uk-small">
-          {{ bridge.ipAddr }}
-        </div>
-        <div aria-live="polite">
+  <div>
+    <EmptyText v-if="!bridges.length">
+      Searching for bridges…
+    </EmptyText>
+    <ul v-else class="list-group">
+      <ListRow v-for="bridge in bridges" :key="bridge.bridgeid" :title="`${bridge.systype} ${bridge.bridgeid}`" :text="bridge.ipAddr">
+        <div class="uk-hint" aria-live="polite">
           <StatusDot v-if="bridge.state === 'connected'" good>
             Connected
           </StatusDot>
@@ -172,27 +168,27 @@ onBeforeUnmount(() => {
             Connection failed
           </StatusDot>
           <template v-else-if="bridge.state === 'connecting'">
-            Connecting...
+            Connecting…
           </template>
           <template v-else-if="bridge.state === 'pairing'">
-            Press the button on the back of the bridge within 30 seconds...
+            Press the button on the back of the bridge within 30 seconds…
           </template>
           <template v-else>
             Not paired
           </template>
         </div>
-      </div>
-      <div class="text-nowrap">
-        <button v-if="bridge.state === 'unpaired'" type="button" class="btn btn-primary" @click="pair(bridge)">
-          Associate
-        </button>
-        <button v-if="bridge.state === 'failed'" type="button" class="btn btn-primary" @click="connect(bridge)">
-          Retry
-        </button>
-        <button v-if="bridge.state === 'connected' || bridge.state === 'failed'" type="button" class="btn btn-danger ms-2" @click="forget(bridge)">
-          Reset
-        </button>
-      </div>
-    </div>
-  </section>
+        <template #aside>
+          <button v-if="bridge.state === 'unpaired'" type="button" class="btn btn-primary uk-row-button" @click="pair(bridge)">
+            Associate
+          </button>
+          <button v-if="bridge.state === 'failed'" type="button" class="btn btn-primary uk-row-button" @click="connect(bridge)">
+            Retry
+          </button>
+          <button v-if="bridge.state === 'connected' || bridge.state === 'failed'" type="button" class="btn btn-danger uk-row-button ms-2" @click="forget(bridge)">
+            Reset
+          </button>
+        </template>
+      </ListRow>
+    </ul>
+  </div>
 </template>

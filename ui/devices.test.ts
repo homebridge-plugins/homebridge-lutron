@@ -47,7 +47,7 @@ async function open(options?: Record<string, any>, { inNetwork = ['0AB1'], paire
   }
   await flushPromises()
   await opened.click('My Devices')
-  const rows = () => opened.page.findAll('li')
+  const rows = () => opened.page.findAll('li').filter(row => row.isVisible())
   return {
     ...opened,
     config,

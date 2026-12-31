@@ -46,7 +46,7 @@ async function open(config: any = sample.config) {
     ...opened,
     push,
     discover: (bridgeid: string, ipAddr = '192.168.1.10') => push('discovered', { bridgeid, ipAddr, systype: 'SmartBridge' }),
-    cards: () => opened.page.findAll('section').map(card => card.text()),
+    cards: () => opened.page.findAll('li').map(card => card.text()),
     wait: async (ms: number) => {
       vi.advanceTimersByTime(ms)
       await flushPromises()
@@ -74,7 +74,7 @@ describe('the settings page', () => {
     }, 'LutronCasetaLeap'))
     expect(text()).toContain('press the button on the back of the bridge')
     await click('Continue →')
-    expect(text()).toContain('Searching for bridges...')
+    expect(text()).toContain('Searching for bridges…')
     expect(host.save()).toEqual([
       { platform: 'LutronCasetaLeap', name: 'Lutron' },
     ])
@@ -124,7 +124,7 @@ describe('a bridge that was paired before', () => {
     const { cards, discover, host, wait } = await open()
     await discover('0123ABCD')
     await wait(4900)
-    expect(cards()[0]).toContain('Connecting...')
+    expect(cards()[0]).toContain('Connecting…')
     await wait(200)
     expect(cards()[0]).toContain('Connection failed')
     expect(host.toasts.at(-1)!.message).toBe('Connection failed: Connection timed out')
@@ -175,7 +175,7 @@ describe('a new bridge', () => {
         { bridgeid: '0456CDEF', ipAddr: '192.168.1.11' },
       ],
     ])
-    expect(cards()[0]).toContain('Press the button on the back of the bridge within 30 seconds...')
+    expect(cards()[0]).toContain('Press the button on the back of the bridge within 30 seconds…')
     host.typeInForm(config => config.options.filterPico = false)
 
     await push('associated', { bridgeid: '0456CDEF', ipAddr: '192.168.1.11', secrets })

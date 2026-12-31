@@ -2,7 +2,7 @@
 /** Chooses which devices of the bridges go to Apple Home, by their serial number. */
 import type { ConfigEntry } from '@bwp91/plugin-ui-kit'
 
-import { ButtonChoice, changeConfig, errorText, request, showError, useConfig, withSpinner } from '@bwp91/plugin-ui-kit'
+import { ButtonChoice, ButtonRow, changeConfig, CheckBox, EmptyText, errorText, NoticeBox, request, showError, useConfig, withSpinner } from '@bwp91/plugin-ui-kit'
 import { computed, ref } from 'vue'
 
 import { bridges, isSame } from './bridges.js'
@@ -98,55 +98,58 @@ async function findDevices(): Promise<void> {
 </script>
 
 <template>
-  <p>Which devices should be in Apple Home?</p>
-  <div class="text-center">
-    <ButtonChoice label="Devices in Apple Home" :options="MODES" :model-value="mode" @update:model-value="setMode" />
+  <div>
+    <p class="text-center">
+      Which devices should be in Apple Home?
+    </p>
+    <ButtonRow>
+      <ButtonChoice label="Devices in Apple Home" :options="MODES" :model-value="mode" @update:model-value="setMode" />
+    </ButtonRow>
+    <p v-if="mode === 'all'" class="uk-hint uk-empty">
+      All devices that the plugin supports go to Apple Home, except for the device types that are excluded in the Settings tab.
+    </p>
+    <template v-else>
+      <NoticeBox v-if="mode === 'include' && !selected.size" kind="warning">
+        No device is selected. After a restart, <strong>all your Lutron devices are removed from Apple Home</strong>.
+      </NoticeBox>
+      <p v-else class="uk-hint uk-empty" aria-live="polite">
+        {{ selected.size }} selected.
+        {{ mode === 'include' ? 'Only these devices go to Apple Home.' : 'These devices do not go to Apple Home.' }}
+      </p>
+      <ButtonRow>
+        <button type="button" class="btn btn-primary" @click="findDevices">
+          Find Devices
+        </button>
+      </ButtonRow>
+      <NoticeBox v-for="problem in problems" :key="problem" kind="warning">
+        {{ problem }}
+      </NoticeBox>
+      <EmptyText v-if="hasSearched && !problems.length && !found.length">
+        The bridge has no devices with a serial number.
+      </EmptyText>
+      <ul v-if="found.length || lost.length" class="list-group">
+        <li v-for="device in found" :key="device.serial" class="list-group-item">
+          <CheckBox
+            :label="device.name"
+            :text="`${device.type} · ${device.serial}`"
+            :model-value="selected.has(device.serial)"
+            @update:model-value="toggle(device.serial, !!$event)"
+          >
+            <span v-if="isTypeOff(device)" class="d-block uk-hint">This device type is excluded in the Settings tab.</span>
+          </CheckBox>
+        </li>
+        <li v-for="serial in lost" :key="serial" class="list-group-item">
+          <CheckBox
+            :label="serial || '(empty)'"
+            :text="/^\d+$/.test(serial) ? 'Selected before, and not found yet' : 'Not a serial number. The plugin finds no devices until you untick this.'"
+            :model-value="true"
+            @update:model-value="toggle(serial, false)"
+          />
+        </li>
+      </ul>
+      <p class="uk-hint uk-empty">
+        A device that is removed from Apple Home loses its room and its automations, also when you add it again later.
+      </p>
+    </template>
   </div>
-  <p v-if="mode === 'all'" class="text-muted mt-3">
-    All devices that the plugin supports go to Apple Home, except for the device types that are excluded in the Settings tab.
-  </p>
-  <template v-else>
-    <div v-if="mode === 'include' && !selected.size" class="alert alert-warning mt-3" role="alert">
-      No device is selected. After a restart, <strong>all your Lutron devices are removed from Apple Home</strong>.
-    </div>
-    <p v-else class="text-muted mt-3" aria-live="polite">
-      {{ selected.size }} selected.
-      {{ mode === 'include' ? 'Only these devices go to Apple Home.' : 'These devices do not go to Apple Home.' }}
-    </p>
-    <div class="text-center my-3">
-      <button type="button" class="btn btn-primary" @click="findDevices">
-        Find Devices
-      </button>
-    </div>
-    <div v-for="problem in problems" :key="problem" class="alert alert-secondary" role="alert">
-      {{ problem }}
-    </div>
-    <p v-if="hasSearched && !problems.length && !found.length" class="text-center text-muted">
-      The bridge has no devices with a serial number.
-    </p>
-    <ul v-if="found.length || lost.length" class="list-group">
-      <li v-for="device in found" :key="device.serial" class="list-group-item">
-        <label class="d-flex mb-0">
-          <input type="checkbox" class="me-3" :checked="selected.has(device.serial)" @change="toggle(device.serial, ($event.target as HTMLInputElement).checked)">
-          <span>
-            {{ device.name }}
-            <span class="d-block text-muted uk-small">{{ device.type }} &middot; {{ device.serial }}</span>
-            <span v-if="isTypeOff(device)" class="d-block text-muted uk-small">This device type is excluded in the Settings tab.</span>
-          </span>
-        </label>
-      </li>
-      <li v-for="serial in lost" :key="serial" class="list-group-item">
-        <label class="d-flex mb-0">
-          <input type="checkbox" class="me-3" checked @change="toggle(serial, false)">
-          <span>
-            {{ serial || '(empty)' }}
-            <span class="d-block text-muted uk-small">{{ /^\d+$/.test(serial) ? 'Selected before, and not found yet' : 'Not a serial number. The plugin finds no devices until you untick this.' }}</span>
-          </span>
-        </label>
-      </li>
-    </ul>
-    <p class="text-muted uk-small mt-3">
-      A device that is removed from Apple Home loses its room and its automations, also when you add it again later.
-    </p>
-  </template>
 </template>
