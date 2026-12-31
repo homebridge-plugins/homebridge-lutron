@@ -9,6 +9,7 @@
 - fix(schema): keep the logSSLKeyDangerous option when the settings are saved
 - feat(ui): use the shared settings page of the homebridge plugins
 - docs: remove the dark corners around the app icon in the logo
+- fix(schema): show the logo above the settings form
 
 ## v3.2.7 (2026-12-29)
 

@@ -4,6 +4,7 @@
   "customUi": true,
   "singular": true,
   "customUiPath": "./dist/homebridge-ui",
+  "headerDisplay": "<p align=\"center\"><img width=\"250px\" src=\"https://raw.githubusercontent.com/homebridge-plugins/homebridge-lutron/latest/branding/Homebridge_x_Lutron.png\"></p><p align=\"center\">For help and support please visit our <a href=\"https://github.com/homebridge-plugins/homebridge-lutron/wiki\">GitHub Wiki</a>. We hope you find this plugin useful!</p>",
   "schema": {
     "type": "object",
     "required": ["name"],
