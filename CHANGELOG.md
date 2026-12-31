@@ -13,6 +13,7 @@
 - feat(ui): use the shared settings page of the homebridge plugins
 - feat: select devices to expose by Lutron serial number (#301) (@danhon)
 - feat(ui): find the devices of the bridges, and choose which ones go to apple home
+- chore: remove ts-node, nodemon and typedoc, which nothing uses
 
 ## v3.2.7 (2026-12-29)
 
