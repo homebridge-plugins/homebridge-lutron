@@ -189,8 +189,6 @@
             }
           ]
         },
-        "options.deviceExposureMode",
-        "options.deviceSerials",
         {
           "key": "options.excludedDeviceTypes",
           "type": "checkboxes",
@@ -238,6 +236,17 @@
             }
           ]
         }
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Selected Devices",
+      "description": "The My Devices tab fills these in. Only change them if a bridge cannot be reached.",
+      "expandable": true,
+      "expanded": false,
+      "items": [
+        "options.deviceExposureMode",
+        "options.deviceSerials"
       ]
     },
     {

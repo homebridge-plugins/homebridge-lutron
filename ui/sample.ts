@@ -23,6 +23,11 @@ export default {
   requests: {
     '/associate': () => undefined,
     '/connect': () => undefined,
+    '/inventory': () => [
+      { name: 'Kitchen Main Lights', serial: '12345678', type: 'WallDimmer' },
+      { name: 'Basement Pico', serial: '23456789', type: 'Pico3ButtonRaiseLower' },
+      { name: 'Hallway Switch', serial: '34567890', type: 'WallSwitch' },
+    ],
     '/search': () => {
       // The answers of a search come later, one for each bridge
       setTimeout(() => {

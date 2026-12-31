@@ -2,28 +2,18 @@
 /** Finds the bridges in the network, and pairs with them. The plugin's own server.ts does the talking with a bridge. */
 import type { ConfigEntry } from '@bwp91/plugin-ui-kit'
 
+import type { Bridge } from './bridges.js'
+
 import { changeConfig, errorText, getHost, readConfig, request, showError, StatusDot } from '@bwp91/plugin-ui-kit'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 
-type State = 'connected' | 'connecting' | 'failed' | 'pairing' | 'unpaired'
-
-interface Bridge {
-  bridgeid: string
-  ipAddr: string
-  systype: string
-  state: State
-  /** Goes up with each click, so an old answer cannot change what a newer click did. */
-  attempt: number
-}
+import { bridges, isSame } from './bridges.js'
 
 const CONNECT_MS = 5000
 const PAIR_MS = 30000
 
-const bridges = ref<Bridge[]>([])
 const host = getHost()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
-
-const isSame = (id: string) => (entry: ConfigEntry) => String(entry?.bridgeid ?? '').toUpperCase() === id.toUpperCase()
 
 async function readSecrets(bridge: Bridge): Promise<ConfigEntry | undefined> {
   const secrets = (await readConfig())?.secrets
@@ -33,7 +23,7 @@ async function readSecrets(bridge: Bridge): Promise<ConfigEntry | undefined> {
 }
 
 /** Starts something with a bridge that ends by itself when there is no answer. */
-function start(bridge: Bridge, state: State, wait: number, onTimeout: () => void): number {
+function start(bridge: Bridge, state: Bridge['state'], wait: number, onTimeout: () => void): number {
   bridge.attempt += 1
   bridge.state = state
   clearTimeout(timers.get(bridge.bridgeid))
@@ -41,7 +31,7 @@ function start(bridge: Bridge, state: State, wait: number, onTimeout: () => void
   return bridge.attempt
 }
 
-function finish(bridge: Bridge, state: State): void {
+function finish(bridge: Bridge, state: Bridge['state']): void {
   clearTimeout(timers.get(bridge.bridgeid))
   bridge.state = state
 }
@@ -146,6 +136,7 @@ async function onAssociated(event: Event): Promise<void> {
 }
 
 onMounted(async () => {
+  bridges.value = []
   host.addEventListener('discovered', onDiscovered)
   host.addEventListener('associated', onAssociated)
   try {

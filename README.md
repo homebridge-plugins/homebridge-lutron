@@ -38,7 +38,7 @@ Homebridge plugin to integrate Lutron Caséta devices into HomeKit
 
 ### Choose which devices Homebridge exposes
 
-To expose one of several Picos, open the plugin settings, set **Device exposure** to **Only selected devices**, and add the serial number of that Pico to **Selected device serial numbers**. You find the serial number in the details of the accessory in the Home app. Leave **Exclude Pico remotes that are associated in the Lutron app** off if that Pico also controls a light directly. Save and restart Homebridge (or the plugin’s child bridge). The Pico keeps its native Lutron pairing.
+To expose one of several Picos, open the **My Devices** tab in the plugin settings, choose **Only selected**, press **Find Devices** and tick that Pico. The list shows the name, type and serial number of each device. You also find the serial number in the details of the accessory in the Home app. Leave **Exclude Pico remotes that are associated in the Lutron app** off if that Pico also controls a light directly. Save and restart Homebridge (or the plugin’s child bridge). The Pico keeps its native Lutron pairing.
 
 The selection applies across all paired bridges, in both HomeKit and Matter. Only supported devices that pass the device-type and Pico filters can be exposed.
 
