@@ -4,6 +4,7 @@
 
 - chore(deps): update the antfu eslint config to v11
 - docs: remove the dark corners around the app icon in the logo
+- fix(schema): show the logo above the settings form
 
 ## v3.2.7 (2026-12-29)
 
