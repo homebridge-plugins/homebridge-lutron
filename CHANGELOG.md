@@ -8,6 +8,7 @@
 - fix(ui): do not send the private key of a bridge back to the settings page
 - fix(schema): keep the logSSLKeyDangerous option when the settings are saved
 - feat(ui): use the shared settings page of the homebridge plugins
+- docs: remove the dark corners around the app icon in the logo
 
 ## v3.2.7 (2026-12-29)
 
