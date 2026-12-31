@@ -92,6 +92,11 @@
               { "title": "Silent — never logged", "enum": ["silent"] }
             ]
           },
+          "logSSLKeyDangerous": {
+            "type": "boolean",
+            "title": "Log SSL Keys (dangerous)",
+            "description": "Only for finding problems with a bridge. It is not in the form on purpose, and is here so that the form keeps it."
+          },
           "matterAllowNonCompliantSinglePress": {
             "type": "boolean",
             "title": "Show Pico remotes as single-press only in Matter (breaks the Matter spec)",
