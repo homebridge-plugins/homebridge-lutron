@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): update the antfu eslint config to v11
+- docs: remove the dark corners around the app icon in the logo
 
 ## v3.2.7 (2026-12-29)
 
