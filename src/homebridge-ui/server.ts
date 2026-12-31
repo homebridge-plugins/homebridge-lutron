@@ -41,8 +41,8 @@ class PluginUiServer extends HomebridgePluginUiServer {
   }
 
   async doConnect({ secrets, bridgeid, ipAddr }: ConnectParams): Promise<void> {
-    // console.log('Got request to connect', bridgeid, 'at', ipAddr, ' with secrets', JSON.stringify(secrets))
-    this.pushEvent('toast', { message: `Got request to connect ${bridgeid} at ${ipAddr} with secrets ${JSON.stringify(secrets)}` })
+    // console.log('Got request to connect', bridgeid, 'at', ipAddr)
+    this.pushEvent('toast', { message: `Got request to connect ${bridgeid} at ${ipAddr}` })
     try {
       const client = new LeapClient(ipAddr, 8081, secrets.ca, secrets.key, secrets.cert)
       await client.connect()

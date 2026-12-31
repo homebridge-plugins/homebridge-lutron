@@ -5,6 +5,7 @@
 - chore(deps): update the antfu eslint config to v11
 - fix: use our own copy of lutron-leap, without packages with known security problems
 - fix(ui): show a bridge once on the settings page when its address changes
+- fix(ui): do not send the private key of a bridge back to the settings page
 
 ## v3.2.7 (2026-12-29)
 
