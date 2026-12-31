@@ -103,7 +103,7 @@ vi.mock('@homebridge-plugins/lutron-leap', () => ({
   ExceptionDetail: class ExceptionDetail {},
 }))
 
-const { LutronCasetaLeap } = await import('./Platform.HAP.js')
+const { DeviceWireResultType, LutronCasetaLeap } = await import('./Platform.HAP.js')
 const { LutronCasetaLeapMatterPlatform } = await import('./Platform.Matter.js')
 const { createPlatformProxy } = await import('./utils.js')
 
@@ -137,12 +137,13 @@ const SECRET = {
   cert: 'cert',
 }
 
-function makePlatform() {
+function makePlatform(options = {}) {
   const log = makeLog()
   const api = makeApi()
   const platform: any = new LutronCasetaLeap(log, {
     platform: 'LutronCasetaLeap',
     secrets: [SECRET],
+    options,
   } as any, api)
   // Device scanning is exercised separately; stub it out so discovery tests do
   // not depend on the whole wiring pipeline.
@@ -400,7 +401,7 @@ describe('accessory identity across a repair', () => {
     const { platform, api } = await setupWithCachedPico()
     api.unregisterPlatformAccessories = vi.fn()
     platform.wireAccessory = vi.fn(async () => ({
-      kind: 1,
+      kind: DeviceWireResultType.Excluded,
       reason: 'Associated with a device outside HomeKit (/buttongroup/6 has 1 zone(s) wired)',
     }))
     const bridge = new SmartBridgeMock('abc123', {})
@@ -419,6 +420,42 @@ describe('accessory identity across a repair', () => {
     await expect(platform.processDevice(bridge, pico)).resolves.toMatch(/leaving cached accessory registered/i)
     expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled()
     expect(platform.accessories.has('uuid-12345')).toBe(true)
+  })
+
+  it.each([
+    {
+      deviceExposureMode: 'include',
+      deviceSerials: ['98765'],
+    },
+    {
+      deviceExposureMode: 'exclude',
+      deviceSerials: [12345],
+    },
+  ])('removes only the excluded cached HAP accessory: %j', async (options) => {
+    const { platform, api } = makePlatform(options)
+    const cached = { UUID: 'uuid-12345', context: {} }
+    const other = { UUID: 'uuid-98765', context: {} }
+    platform.configureAccessory(cached)
+    platform.configureAccessory(other)
+    api.unregisterPlatformAccessories = vi.fn()
+    await platform.processDevice(new SmartBridgeMock('abc123', {}), pico)
+    expect(api.unregisterPlatformAccessories).toHaveBeenCalledExactlyOnceWith(
+      'homebridge-lutron',
+      'LutronCasetaLeap',
+      [cached],
+    )
+    expect([
+      ...platform.accessories.values(),
+    ]).toEqual([other])
+  })
+
+  it.each([DeviceWireResultType.Error, DeviceWireResultType.Skipped])('preserves cached HAP accessories on refresh result %s', async (kind) => {
+    const { platform, api, cached } = await setupWithCachedPico()
+    platform.wireAccessory.mockResolvedValue({ kind, reason: 'Device type excluded by config: untrusted text' })
+    api.unregisterPlatformAccessories = vi.fn()
+    await platform.processDevice(new SmartBridgeMock('abc123', {}), pico)
+    expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled()
+    expect(platform.accessories.get(cached.UUID)).toBe(cached)
   })
 
   it('skips already-wired devices on a repair rescan, so initialize never runs twice', async () => {
@@ -440,6 +477,26 @@ describe('accessory identity across a repair', () => {
 
     expect(platform.wireAccessory).not.toHaveBeenCalled()
     expect(api.registerPlatformAccessories).not.toHaveBeenCalled()
+  })
+})
+
+describe('invalid manual device selections', () => {
+  it.each([
+    { value: '12345' },
+    { value: null },
+    {
+      value: ['oops'],
+    },
+    {
+      value: ['12345', ''],
+    },
+  ])('does not start discovery for malformed serials: %j', ({ value }) => {
+    const { log, platform, api } = makePlatform({ deviceExposureMode: 'include', deviceSerials: value })
+    const cached = { UUID: 'uuid-12345', context: {} }
+    platform.configureAccessory(cached)
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('Invalid options.deviceSerials'))
+    expect(api.on).not.toHaveBeenCalled()
+    expect(platform.accessories.get(cached.UUID)).toBe(cached)
   })
 })
 
@@ -558,7 +615,7 @@ describe('matter platform cached-accessory preservation', () => {
 
   it('still unregisters a cached accessory for an explicitly excluded device type', async () => {
     const { platform, api } = makeMatterPlatform()
-    platform.wireAccessory = vi.fn(async () => ({ kind: 1, reason: 'Device type excluded by config: Pico2Button' }))
+    platform.wireAccessory = vi.fn(async () => ({ kind: DeviceWireResultType.Excluded, reason: 'Device type excluded by config: Pico2Button' }))
     const bridge = new SmartBridgeMock('abc123', {})
 
     await platform.processDevice(bridge, pico)
@@ -570,7 +627,7 @@ describe('matter platform cached-accessory preservation', () => {
   it('unregisters a cached pico that filterPico shows is associated in the lutron app (#299)', async () => {
     const { platform, api } = makeMatterPlatform()
     platform.wireAccessory = vi.fn(async () => ({
-      kind: 1,
+      kind: DeviceWireResultType.Excluded,
       reason: 'Associated with a device outside HomeKit (/button/12 preset /preset/34 has assignments)',
     }))
     const bridge = new SmartBridgeMock('abc123', {})
@@ -578,6 +635,137 @@ describe('matter platform cached-accessory preservation', () => {
     await expect(platform.processDevice(bridge, pico)).resolves.toMatch(/removed cached matter accessory/i)
     expect(api.matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
     expect(api.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('serial selection with matter after a restart', () => {
+  const pico = {
+    SerialNumber: 12345,
+    DeviceType: 'Pico2Button',
+    FullyQualifiedName: ['Kitchen', 'Pico'],
+    ModelNumber: 'PJ2-2B',
+  } as any
+
+  // Goes through the class Homebridge gets, with the real device wiring, as
+  // that is where the selection is applied.
+  function makeMatterPlatform(options = {}) {
+    const api = makeApi()
+    api.isMatterAvailable = api.isMatterEnabled = () => true
+    api.platformAccessory = class {
+      context = {}
+      services = []
+      constructor(public displayName: string, public UUID: string) {}
+    }
+    api.matter = {
+      registerPlatformAccessories: vi.fn(async () => {}),
+      unregisterPlatformAccessories: vi.fn(async () => {}),
+      deviceTypes: { BridgedNode: {}, GenericSwitch: {} },
+    }
+    api.unregisterPlatformAccessories = vi.fn()
+    const Proxy = createPlatformProxy(LutronCasetaLeap, LutronCasetaLeapMatterPlatform)
+    const proxy: any = new Proxy(makeLog(), {
+      platform: 'LutronCasetaLeap',
+      secrets: [SECRET],
+      options,
+    }, api)
+    return { platform: proxy.impl, proxy, api }
+  }
+
+  function matterRestore(serial = pico.SerialNumber) {
+    return {
+      UUID: `uuid-${serial}`,
+      displayName: 'Pico',
+      deviceType: { name: 'BridgedNode', code: 19 },
+      parts: [
+        { id: 'button-1' },
+        { id: 'button-2' },
+      ],
+      context: {},
+    }
+  }
+
+  const uuids = (mock: any) => mock.mock.calls.map((call: any[]) => call[2][0].UUID)
+
+  it('keeps the selected Pico of nine on its original endpoints and removes the other eight', async () => {
+    const { platform, proxy, api } = makeMatterPlatform({
+      deviceExposureMode: 'include',
+      deviceSerials: ['12345'],
+    })
+    const restored = Array.from({ length: 9 }, (_, i) => matterRestore(pico.SerialNumber + i))
+    restored.forEach(device => proxy.configureMatterAccessory(device))
+    const { PicoRemote } = await import('./PicoRemote.js')
+    using initialize = vi.spyOn(PicoRemote.prototype, 'initialize').mockResolvedValue({
+      kind: DeviceWireResultType.Success,
+      name: 'Pico',
+    })
+    const bridge = new SmartBridgeMock('abc123', {})
+    for (let i = 0; i < restored.length; i++) {
+      await platform.processDevice(bridge, { ...pico, SerialNumber: pico.SerialNumber + i })
+    }
+
+    expect(initialize).toHaveBeenCalledOnce()
+    expect(uuids(api.matter.unregisterPlatformAccessories)).toEqual(restored.slice(1).map(device => device.UUID))
+    expect(uuids(api.matter.registerPlatformAccessories)).toEqual([restored[0].UUID])
+    const [attached] = api.matter.registerPlatformAccessories.mock.calls[0][2]
+    expect(attached.parts.map((part: any) => part.id)).toEqual(restored[0].parts.map(part => part.id))
+    expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'the matter cache, by device type',
+      { matter: true },
+      {
+        excludedDeviceTypes: ['Pico2Button'],
+      },
+    ],
+    [
+      'the matter cache, by serial',
+      { matter: true },
+      { deviceExposureMode: 'include', deviceSerials: [] },
+    ],
+    [
+      'both caches, by serial',
+      { homekit: true, matter: true },
+      {
+        deviceExposureMode: 'exclude',
+        deviceSerials: ['12345'],
+      },
+    ],
+  ])('removes an excluded device that is in %s', async (_name, caches: { homekit?: boolean, matter?: boolean }, options) => {
+    const { platform, proxy, api } = makeMatterPlatform(options)
+    if (caches.homekit) {
+      proxy.configureAccessory(new api.platformAccessory('Pico', 'uuid-12345'))
+    }
+    proxy.configureMatterAccessory(matterRestore())
+    const bridge = new SmartBridgeMock('abc123', {})
+
+    await platform.processDevice(bridge, pico)
+    await platform.processDevice(bridge, pico)
+
+    expect(uuids(api.matter.unregisterPlatformAccessories)).toEqual(['uuid-12345'])
+    expect(uuids(api.unregisterPlatformAccessories)).toEqual(caches.homekit
+      ? ['uuid-12345']
+      : [])
+    expect(platform.accessories.has('uuid-12345')).toBe(false)
+    expect(api.matter.registerPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('tries again to remove an excluded device when matter was not ready', async () => {
+    vi.useFakeTimers()
+    const { platform, proxy, api } = makeMatterPlatform({ deviceExposureMode: 'include', deviceSerials: [] })
+    proxy.configureAccessory(new api.platformAccessory('Pico', 'uuid-12345'))
+    proxy.configureMatterAccessory(matterRestore())
+    api.matter.unregisterPlatformAccessories.mockRejectedValueOnce(new Error('server not started'))
+    const bridge: any = new SmartBridgeMock('abc123', {})
+    bridge.getDeviceInfoImpl = async () => [pico]
+
+    platform.processAllDevices(bridge)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(api.matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(2)
+    expect(uuids(api.unregisterPlatformAccessories)).toEqual(['uuid-12345'])
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
@@ -888,7 +1076,7 @@ describe('matter command handlers after a restart', () => {
 
   // Goes through the class Homebridge gets, as that decides which cached
   // accessories reach the platform.
-  function restart(DeviceType: string, caches: { homekit?: boolean, matter?: boolean }, context: any = {}) {
+  function restart(DeviceType: string, caches: { homekit?: boolean, matter?: boolean }, context: any = {}, options: any = {}) {
     vi.useFakeTimers()
     const device = makeDevice(DeviceType)
     const log = makeLog()
@@ -923,6 +1111,7 @@ describe('matter command handlers after a restart', () => {
     const proxy = new Proxy(log, {
       platform: 'LutronCasetaLeap',
       secrets: [SECRET],
+      options,
     }, api)
     if (caches.homekit) {
       proxy.configureAccessory({

@@ -107,6 +107,8 @@ describe('picoRemote.getMatterClusters', () => {
     return {
       filterPico: false,
       excludedDeviceTypes: [],
+      deviceExposureMode: 'all',
+      deviceSerials: [],
       clickSpeedLong: 'default',
       clickSpeedDouble: 'default',
       logSSLKeyDangerous: false,

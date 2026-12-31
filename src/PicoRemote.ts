@@ -353,7 +353,7 @@ export class PicoRemote {
       const wired = bgs.find(bg => Array.isArray(bg.AffectedZones) && bg.AffectedZones.length > 0)
       if (wired) {
         return {
-          kind: DeviceWireResultType.Skipped,
+          kind: DeviceWireResultType.Excluded,
           reason: `Associated with a device outside HomeKit (${wired.href} has ${wired.AffectedZones!.length} zone(s) wired)`,
         }
       }
@@ -384,7 +384,7 @@ export class PicoRemote {
         }
         if (presetIsProgrammed(preset)) {
           return {
-            kind: DeviceWireResultType.Skipped,
+            kind: DeviceWireResultType.Excluded,
             reason: `Associated with a device outside HomeKit (${button.href} preset ${presetHref} has assignments)`,
           }
         }

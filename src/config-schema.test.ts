@@ -6,11 +6,12 @@ const { schema } = JSON.parse(readFileSync(new URL('../config.schema.json', impo
 
 // The settings form throws away every setting that the schema does not name
 it('names every option that the plugin reads, so that the form keeps it', () => {
-  const source = readFileSync(new URL('./Platform.HAP.ts', import.meta.url), 'utf8')
-  const [, options] = source.match(/export interface GlobalOptions \{(.*?)\n\}/s)!
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8')
+  const [, options] = read('./Platform.HAP.ts').match(/export interface GlobalOptions extends DeviceSelection \{(.*?)\n\}/s)!
+  const [, selection] = read('./settings.ts').match(/export interface DeviceSelection \{(.*?)\n\}/s)!
   const names = [
-    ...options.matchAll(/^ {2}(\w+)\??:/gm),
-  ].map(([, name]) => name)
-  expect(names).toContain('logSSLKeyDangerous')
+    ...`${options}${selection}`.matchAll(/^ {2}(\w+)\??:/gm),
+  ].map(([, name]) => name).filter(name => name !== 'invalidDeviceSelection')
+  expect(names).toEqual(expect.arrayContaining(['logSSLKeyDangerous', 'deviceExposureMode', 'deviceSerials']))
   expect(Object.keys(schema.properties.options.properties)).toEqual(expect.arrayContaining(names))
 })

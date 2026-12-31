@@ -8,6 +8,7 @@ import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformCo
 import type TypedEmitter from 'typed-emitter'
 
 import type { ButtonPressLogLevel, LogLevelOption } from './Logger.js'
+import type { DeviceSelection } from './settings.js'
 
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
@@ -27,7 +28,7 @@ import { createFilteredLogger } from './Logger.js'
 import { OccupancySensor } from './OccupancySensor.js'
 import { PicoRemote } from './PicoRemote.js'
 import { SerenaTiltOnlyWoodBlinds } from './SerenaTiltOnlyWoodBlinds.js'
-import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
+import { normalizeDeviceSerial, PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 import { withTimeout } from './utils.js'
 
 interface PlatformEvents {
@@ -66,7 +67,8 @@ const SETUP_RETRY_DELAYS_MS = [
 ]
 
 // see config.schema.json
-export interface GlobalOptions {
+export interface GlobalOptions extends DeviceSelection {
+  invalidDeviceSelection?: boolean
   /**
    * Expose Pico remotes as single-press only in Matter by omitting `multiPressMax`.
    * This breaks the Matter spec, but gives a tidier tile in the Home app. Off by
@@ -99,6 +101,13 @@ export enum DeviceWireResultType {
   Success,
   Skipped,
   Error,
+  /**
+   * The user chose to hide the device, so a cached accessory for it is removed.
+   * Never use this for a bridge reply that may differ on the next scan. A Pico
+   * only counts as associated once the bridge has shown its wiring or
+   * programming; a failed read keeps the Pico instead (#299).
+   */
+  Excluded,
 }
 
 export type DeviceWireResult = WireSuccess | DeviceSkipped | WireError
@@ -109,24 +118,13 @@ export interface WireSuccess {
 }
 
 export interface DeviceSkipped {
-  kind: DeviceWireResultType.Skipped
+  kind: DeviceWireResultType.Skipped | DeviceWireResultType.Excluded
   reason: string
 }
 
 export interface WireError {
   kind: DeviceWireResultType.Error
   reason: string
-}
-
-/**
- * Whether a skip means the user chose to hide the device, rather than a bridge
- * reply that may differ on the next scan. A cached accessory for one of these
- * is removed. A Pico is only reported as associated once the bridge has shown
- * its wiring or programming; a failed read keeps the Pico instead (#299).
- */
-export function isDeliberateSkip(reason: string): boolean {
-  return reason.startsWith('Device type excluded by config: ')
-    || reason.startsWith('Associated with a device outside HomeKit (')
 }
 
 export class LutronCasetaLeap
@@ -255,6 +253,10 @@ export class LutronCasetaLeap
     process.on('warning', e => this.log.warn(`Got ${e.name} process warning: ${e.message}:\n${e.stack}`))
 
     this.secrets = this.secretsFromConfig(config)
+    if (this.options.invalidDeviceSelection) {
+      this.log.error('Invalid options.deviceSerials. Use an array of decimal Lutron serial numbers, then restart. Device discovery is paused.')
+      return
+    }
     if (this.secrets.size === 0) {
       // Bumped from warn to error: with no secrets the plugin can do
       // nothing, so this must bypass any user-configured 'errors-only'
@@ -328,6 +330,14 @@ export class LutronCasetaLeap
           .filter(value => value.length > 0)
       : []
 
+    const mode = config.options?.deviceExposureMode
+    const rawSerials = config.options?.deviceSerials
+    const serials = Array.isArray(rawSerials)
+      ? rawSerials.map(normalizeDeviceSerial)
+      : []
+    const invalidDeviceSelection = (mode === 'include' || mode === 'exclude')
+      && rawSerials !== undefined && (!Array.isArray(rawSerials) || serials.includes(''))
+
     return Object.assign(
       {
         filterPico: false,
@@ -345,7 +355,16 @@ export class LutronCasetaLeap
         buttonPressLogging: 'info',
       },
       config.options,
-      { excludedDeviceTypes },
+      {
+        excludedDeviceTypes,
+        invalidDeviceSelection,
+        deviceSerials: [
+          ...new Set(serials),
+        ],
+        deviceExposureMode: mode === 'include' || mode === 'exclude'
+          ? mode
+          : 'all',
+      },
     )
   }
 
@@ -901,22 +920,25 @@ export class LutronCasetaLeap
         }
         return Promise.reject(new Error(`Failed to wire device ${fullName}: ${result.reason}`))
       }
+      case DeviceWireResultType.Excluded: {
+        this.failedDevices.delete(uuid)
+        if (is_from_cache) {
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+          this.accessories.delete(uuid)
+          this.log.info(`Unregistered cached accessory ${fullName}: ${result.reason}`)
+          return Promise.resolve(`Removed cached accessory for excluded device: ${fullName}`)
+        }
+        return Promise.resolve(`Skipped setting up excluded device ${fullName}: ${result.reason}`)
+      }
       case DeviceWireResultType.Skipped: {
         this.failedDevices.delete(uuid)
         // Mirror the Error-path fix from #207 (v3.0.4): never unregister a cached
         // accessory on a refresh-time classification miss, as those can flip
         // across runs. Leaving the accessory registered matches Home Assistant's
         // lutron_caseta philosophy — bridge inventory, not refresh state, is the
-        // source of truth for removal. Deliberate skips (an excluded device type,
-        // or a Pico the bridge shows is associated while filterPico is on) are
-        // the exception: the user asked for those to be hidden (#299).
+        // source of truth for removal. A device the user chose to hide is
+        // Excluded instead, above.
         if (is_from_cache) {
-          if (isDeliberateSkip(result.reason)) {
-            this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
-            this.accessories.delete(accessory.UUID)
-            this.log.info(`Unregistered cached accessory ${fullName}: ${result.reason}`)
-            return Promise.resolve(`Removed cached accessory for excluded device: ${fullName}`)
-          }
           this.log.warn(`Skipping cached device ${fullName}; leaving accessory registered: ${result.reason}`)
           return Promise.resolve(`Leaving cached accessory registered (skipped): ${fullName}`)
         }
@@ -969,9 +991,20 @@ export class LutronCasetaLeap
 
     if (this.isDeviceTypeExcluded(device.DeviceType)) {
       return Promise.resolve({
-        kind: DeviceWireResultType.Skipped,
+        kind: DeviceWireResultType.Excluded,
         reason: `Device type excluded by config: ${device.DeviceType}`,
       })
+    }
+
+    const { deviceExposureMode, deviceSerials } = this.options
+    if (deviceExposureMode !== 'all') {
+      const serial = normalizeDeviceSerial(device.SerialNumber)
+      const selected = deviceSerials.includes(serial)
+      if (deviceExposureMode === 'include'
+        ? !selected
+        : selected) {
+        return { kind: DeviceWireResultType.Excluded, reason: `Serial ${serial} excluded by ${deviceExposureMode} mode` }
+      }
     }
 
     switch (device.DeviceType) {
