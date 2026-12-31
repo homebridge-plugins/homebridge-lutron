@@ -7,6 +7,7 @@
 - fix(ui): show a bridge once on the settings page when its address changes
 - fix(ui): do not send the private key of a bridge back to the settings page
 - fix(schema): keep the logSSLKeyDangerous option when the settings are saved
+- feat(ui): use the shared settings page of the homebridge plugins
 
 ## v3.2.7 (2026-12-29)
 
